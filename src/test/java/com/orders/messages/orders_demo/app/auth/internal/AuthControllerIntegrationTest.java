@@ -4,18 +4,18 @@ import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.NullAndEmptySource;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
@@ -27,16 +27,21 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
+import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerStatus;
 
 @AutoConfigureMockMvc
 public class AuthControllerIntegrationTest extends PostgresContainer {
-    private static final SecureRandom RANDOM = new SecureRandom();
+
     private final List<UUID> accountIds = new ArrayList<>();
     private final List<UUID> customerIds = new ArrayList<>();
+
+    private static final String NAME = "user_name";
+    private static final String PASSWORD = "user_password";
 
     @Autowired
     private TransactionTemplate transactionTemplate;
@@ -51,6 +56,8 @@ public class AuthControllerIntegrationTest extends PostgresContainer {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
+    private String email;
+
     @AfterEach
     public void afterEach() {
         transactionTemplate.executeWithoutResult((action) -> {
@@ -63,37 +70,40 @@ public class AuthControllerIntegrationTest extends PostgresContainer {
         customerIds.clear();
     }
 
+    @BeforeEach
+    void setUp() {
+        email = UUID.randomUUID() + "@email.com";
+    }
+
+    /*
+     * Register
+     */
+
     @Test
     public void shouldRegisterAccountWithRequestAndPersistAccount() throws Exception {
-        String userEmail = "user_email@email.com";
-        String userPassword = "user_password";
-        String userName = "user_name";
-        RegisterRequest request = new RegisterRequest(userEmail, userPassword, userName);
+        RegisterRequest request = new RegisterRequest(email, PASSWORD, NAME);
 
         MvcResult mvcResult = performRegister(request)
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath(".id").exists())
-                .andExpect(jsonPath(".email").value(userEmail))
+                .andExpect(jsonPath(".email").value(email))
                 .andExpect(jsonPath(".role").value("CUSTOMER"))
                 .andReturn();
         var response = objectMapper.readValue(mvcResult.getResponse().getContentAsString(), UserAccountResponse.class);
         accountIds.add(response.id());
 
-        assertAccountCustomerPersistence(response.id(), userEmail, userPassword, userName);
+        assertAccountCustomerPersistence(response.id());
     }
 
     @Test
     public void shouldRejectRegisterAccountWhenEmailIsDuplicatedAndPersistUser() throws Exception {
-        String userEmail = "user_email@email.com";
-        String userPassword = "user_password";
-        String userName = "user_name";
-        RegisterRequest request = new RegisterRequest(userEmail, userPassword, userName);
-        RegisterRequest secondRequest = new RegisterRequest(userEmail, "differentPassword", "differentName");
+        RegisterRequest request = new RegisterRequest(email, PASSWORD, NAME);
+        RegisterRequest secondRequest = new RegisterRequest(email, "differentPassword", "differentName");
 
         MvcResult mvcResult = performRegister(request)
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath(".id").exists())
-                .andExpect(jsonPath(".email").value(userEmail))
+                .andExpect(jsonPath(".email").value(email))
                 .andExpect(jsonPath(".role").value("CUSTOMER"))
                 .andReturn();
         var response = objectMapper.readValue(mvcResult.getResponse().getContentAsString(), UserAccountResponse.class);
@@ -103,119 +113,136 @@ public class AuthControllerIntegrationTest extends PostgresContainer {
                 .andExpect(jsonPath("$.message").value("Email is already registered."))
                 .andExpect(jsonPath("$.path").value("/api/v1/auth/register"));
 
-        assertAccountCustomerPersistence(response.id(), userEmail, userPassword, userName);
+        assertAccountCustomerPersistence(response.id());
+    }
+
+    @ParameterizedTest
+    @MethodSource("emailProvider")
+    public void shouldRejectRegisterAndPersistenceWhenEmailIsNotWellForm(String badEmail, String expectedErrorMessage)
+            throws Exception {
+        var request = new RegisterRequest(badEmail, PASSWORD, NAME);
+
+        performRegister(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(expectedErrorMessage))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/register"));
+
+        assertAccountIsNotPersisted(badEmail);
+    }
+
+    @ParameterizedTest
+    @MethodSource("passwordProvider")
+    public void shouldRejectRegisterAndPersistenceWhenBadPasswordIsFound(
+            String badPassword, String expectedErrorMessage) throws Exception {
+        var request = new RegisterRequest(email, badPassword, NAME);
+
+        performRegister(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(expectedErrorMessage))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/register"));
+
+        assertAccountIsNotPersisted(email);
+    }
+
+    @ParameterizedTest
+    @MethodSource("nameProvider")
+    public void shouldRejectRegisterAndPersistenceWhenBadNameIsFound(String badName, String expectedErrorMessage)
+            throws Exception {
+        var request = new RegisterRequest(email, PASSWORD, badName);
+
+        performRegister(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(expectedErrorMessage))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/register"));
+
+        assertAccountIsNotPersisted(email);
+    }
+
+    /*
+     * Login
+     */
+
+    @Test
+    void shouldReturnOKWithValidCredentials() throws Exception {
+        var loginRequest = new LoginRequest(email, PASSWORD);
+        UUID registeredUserId = persistUser();
+
+        performLogIn(loginRequest)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath(".id").value(registeredUserId.toString()))
+                .andExpect(jsonPath(".role").value("CUSTOMER"))
+                .andExpect(jsonPath(".email").value(email));
+
+        assertAccountCustomerPersistence(registeredUserId);
     }
 
     @Test
-    public void shouldRejectRegisterWhenEmailIsNotWellFormed() throws Exception {
-        String userEmail = "user_email_email.com";
-        String userPassword = "user_password";
-        String userName = "user_name";
-        var request = new RegisterRequest(userEmail, userPassword, userName);
+    void shouldRejectLoginOnBlockedUser() throws Exception {
+        var loginRequest = new LoginRequest(email, PASSWORD);
+        var userId = persistUser(CustomerStatus.BLOCKED);
 
-        performRegister(request)
+        performLogIn(loginRequest)
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Invalid email or password."))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/login"));
+
+        assertAccountCustomerPersistenceWithCustomerStatus(userId, CustomerStatus.BLOCKED);
+    }
+
+    @ParameterizedTest
+    @MethodSource("emailProvider")
+    public void shouldRejectLoginAndPersistenceWhenEmailIsNotWellForm(String badEmail, String expectedErrorMessage)
+            throws Exception {
+        var loginRequest = new LoginRequest(badEmail, PASSWORD);
+
+        performLogIn(loginRequest)
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("Must be a well-formed email address."))
-                .andExpect(jsonPath("$.path").value("/api/v1/auth/register"));
+                .andExpect(jsonPath("$.message").value(expectedErrorMessage))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/login"));
 
-        assertAccountIsNotPersisted(userEmail);
+        assertAccountIsNotPersisted(badEmail);
     }
 
     @Test
-    public void shouldRejectRegisterWhenEmailLengthIsGreaterThan255Chars() throws Exception {
-        String userEmail = "a".repeat(64) + "@"
-                + "b".repeat(63) + "."
-                + "c".repeat(63) + "."
-                + "d".repeat(59) + ".com";
-        String userPassword = "user_password";
-        String userName = "user_name";
-        var request = new RegisterRequest(userEmail, userPassword, userName);
+    public void shouldRejectLoginWhenEmailNotFoundWithUnchangedAccount() throws Exception {
+        var loginRequest = new LoginRequest("other@email.com", PASSWORD);
+        UUID userId = persistUser();
 
-        performRegister(request)
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("Email size must be between 0 and 255."))
-                .andExpect(jsonPath("$.path").value("/api/v1/auth/register"));
+        performLogIn(loginRequest)
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Invalid email or password."))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/login"));
 
-        assertAccountIsNotPersisted(userEmail);
+        assertAccountCustomerPersistence(userId);
+        assertAccountIsNotPersisted("other@email.com");
     }
 
     @ParameterizedTest
-    @NullAndEmptySource
-    public void shouldRejectRegisterWhenEmailIsEmpty(String email) throws Exception {
-        String userEmail = email;
-        String userPassword = "user_password";
-        String userName = "user_name";
-        var request = new RegisterRequest(userEmail, userPassword, userName);
+    @MethodSource("passwordProvider")
+    public void shouldRejectLoginWhenBadPasswordIsFoundWithUnchangedAccount(
+            String badPassword, String expectedErrorMessage) throws Exception {
+        var loginRequest = new LoginRequest(email, badPassword);
+        UUID userId = persistUser();
 
-        performRegister(request)
+        performLogIn(loginRequest)
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("User email is required."))
-                .andExpect(jsonPath("$.path").value("/api/v1/auth/register"));
+                .andExpect(jsonPath("$.message").value(expectedErrorMessage))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/login"));
 
-        assertAccountIsNotPersisted(userEmail);
-    }
-
-    @ParameterizedTest
-    @ValueSource(ints = { 11, 129 })
-    public void shouldRejectRegisterWhenPasswordIsLessThan12CharsOrGreaterThan128(int passwordBounds) throws Exception {
-        String userEmail = UUID.randomUUID() + "@email.com";
-        String userPassword = "a".repeat(passwordBounds);
-        String userName = "user_name";
-        var request = new RegisterRequest(userEmail, userPassword, userName);
-
-        performRegister(request)
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("Password must contain between 12 and 128 characters."))
-                .andExpect(jsonPath("$.path").value("/api/v1/auth/register"));
-
-        assertAccountIsNotPersisted(userEmail);
-    }
-
-    @ParameterizedTest
-    @NullAndEmptySource
-    public void shouldRejectRegisterWhenPasswordIsEmpty(String password) throws Exception {
-        String userEmail = UUID.randomUUID() + "@email.com";
-        String userPassword = password;
-        String userName = "user_name";
-        var request = new RegisterRequest(userEmail, userPassword, userName);
-
-        performRegister(request)
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("User password is required."))
-                .andExpect(jsonPath("$.path").value("/api/v1/auth/register"));
-
-        assertAccountIsNotPersisted(userEmail);
+        assertAccountCustomerPersistence(userId);
     }
 
     @Test
-    public void shouldRejectRegisterWhenNameIsGreaterThan100Chars() throws Exception {
-        String userEmail = UUID.randomUUID() + "@email.com";
-        String userPassword = "user_password";
-        String userName = randomString(101);
-        var request = new RegisterRequest(userEmail, userPassword, userName);
+    public void shouldRejectLoginWhenPasswordUnmatchedWithUnchangedAccount() throws Exception {
+        var loginRequest = new LoginRequest(email, "ANOTHER_PASSWORD");
+        UUID userId = persistUser();
 
-        performRegister(request)
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("Name must not exceed 100 characters."))
-                .andExpect(jsonPath("$.path").value("/api/v1/auth/register"));
+        performLogIn(loginRequest)
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Invalid email or password."))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/login"));
 
-        assertAccountIsNotPersisted(userEmail);
-    }
-
-    @ParameterizedTest
-    @NullAndEmptySource
-    public void shouldRejectRegisterWhenNameIsEmpty(String name) throws Exception {
-        String userEmail = UUID.randomUUID() + "@email.com";
-        String userPassword = "user_password";
-        String userName = name;
-        var request = new RegisterRequest(userEmail, userPassword, userName);
-
-        performRegister(request)
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("User name is required."))
-                .andExpect(jsonPath("$.path").value("/api/v1/auth/register"));
-
-        assertAccountIsNotPersisted(userEmail);
+        assertAccountCustomerPersistence(userId);
     }
 
     private ResultActions performRegister(RegisterRequest request) throws Exception {
@@ -226,19 +253,30 @@ public class AuthControllerIntegrationTest extends PostgresContainer {
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON));
     }
 
-    private void assertAccountCustomerPersistence(UUID accountId, String userEmail, String userPassword,
-            String userName) {
+    private ResultActions performLogIn(LoginRequest request) throws Exception {
+        return mvc.perform(
+                post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON));
+    }
+
+    private void assertAccountCustomerPersistence(UUID accountId) {
+        assertAccountCustomerPersistenceWithCustomerStatus(accountId, CustomerStatus.ACTIVE);
+    }
+
+    private void assertAccountCustomerPersistenceWithCustomerStatus(UUID accountId, CustomerStatus customerStatus) {
         transactionTemplate.executeWithoutResult(status -> {
             var persistedAccount = userAccountRepository.findById(accountId).orElseThrow();
             var persistedCustomer = customerRepository.findById(persistedAccount.getCustomerId()).orElseThrow();
             customerIds.add(persistedCustomer.getId());
 
             assertThat(persistedAccount.getRole()).isEqualTo(UserRole.CUSTOMER);
-            assertThat(persistedAccount.getEmail()).isEqualTo(userEmail);
-            assertThat(passwordEncoder.matches(userPassword, persistedAccount.getPasswordHash())).isTrue();
-            assertThat(persistedCustomer.getName()).isEqualTo(userName);
-            assertThat(persistedCustomer.getEmail()).isEqualTo(userEmail);
-            assertThat(persistedCustomer.getStatus()).isEqualTo(CustomerStatus.ACTIVE);
+            assertThat(persistedAccount.getEmail()).isEqualTo(email);
+            assertThat(passwordEncoder.matches(PASSWORD, persistedAccount.getPasswordHash())).isTrue();
+            assertThat(persistedCustomer.getName()).isEqualTo(NAME);
+            assertThat(persistedCustomer.getEmail()).isEqualTo(email);
+            assertThat(persistedCustomer.getStatus()).isEqualTo(customerStatus);
         });
     }
 
@@ -255,11 +293,53 @@ public class AuthControllerIntegrationTest extends PostgresContainer {
         });
     }
 
-    private static String randomString(int len) {
-        String pool = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-        return RANDOM.ints(len, 0, pool.length())
-                .mapToObj(i -> String.valueOf(pool.charAt(i)))
-                .collect(Collectors.joining());
+    private UUID persistUser(CustomerStatus status) {
+        return transactionTemplate.execute(action -> {
+
+            UUID customerId = customerRepository.saveAndFlush(new CustomerEntity(email, NAME, status)).getId();
+            customerIds.add(customerId);
+
+            var account = userAccountRepository.saveAndFlush(UserAccountEntity.builder()
+                    .customerId(customerId)
+                    .email(email)
+                    .passwordHash(passwordEncoder.encode(PASSWORD))
+                    .build());
+            accountIds.add(account.getId());
+
+            return account.getId();
+        });
     }
 
+    private UUID persistUser() {
+        return persistUser(CustomerStatus.ACTIVE);
+    }
+
+    private static Stream<Arguments> emailProvider() {
+        return Stream.of(
+                Arguments.of("user_email_email.com", "Must be a well-formed email address."),
+                Arguments.of("a".repeat(64) + "@"
+                        + "b".repeat(63) + "."
+                        + "c".repeat(63) + "."
+                        + "d".repeat(59) + ".com", "Email size must be between 0 and 255."),
+                Arguments.of("", "User email is required."),
+                Arguments.of("   ", "User email is required."),
+                Arguments.of(null, "User email is required."));
+    }
+
+    private static Stream<Arguments> passwordProvider() {
+        return Stream.of(
+                Arguments.of("a".repeat(11), "Password must contain between 12 and 128 characters."),
+                Arguments.of("a".repeat(129), "Password must contain between 12 and 128 characters."),
+                Arguments.of("", "User password is required."),
+                Arguments.of("   ", "User password is required."),
+                Arguments.of(null, "User password is required."));
+    }
+
+    private static Stream<Arguments> nameProvider() {
+        return Stream.of(
+                Arguments.of("a".repeat(101), "Name must not exceed 100 characters."),
+                Arguments.of("", "User name is required."),
+                Arguments.of("   ", "User name is required."),
+                Arguments.of(null, "User name is required."));
+    }
 }
