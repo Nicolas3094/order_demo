@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
+import com.orders.messages.orders_demo.app.auth.api.LoginResponse;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
 
@@ -30,7 +31,7 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<UserAccountResponse> login(
+    public ResponseEntity<LoginResponse> login(
             @Valid @RequestBody LoginRequest request) {
         return ResponseEntity.status(HttpStatus.OK).body(authService.login(request));
     }

@@ -169,9 +169,12 @@ public class AuthControllerIntegrationTest extends PostgresContainer {
 
         performLogIn(loginRequest)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath(".id").value(registeredUserId.toString()))
+                .andExpect(jsonPath(".accountId").value(registeredUserId.toString()))
                 .andExpect(jsonPath(".role").value("CUSTOMER"))
-                .andExpect(jsonPath(".email").value(email));
+                .andExpect(jsonPath(".email").value(email))
+                .andExpect(jsonPath(".accessToken").exists())
+                .andExpect(jsonPath(".tokenType").value("Bearer"))
+                .andExpect(jsonPath(".expiresAt").exists());
 
         assertAccountCustomerPersistence(registeredUserId);
     }

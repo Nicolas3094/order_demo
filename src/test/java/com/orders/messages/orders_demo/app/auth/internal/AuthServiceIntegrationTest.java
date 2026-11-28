@@ -1,6 +1,10 @@
 package com.orders.messages.orders_demo.app.auth.internal;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
@@ -37,6 +41,8 @@ class AuthServiceIntegrationTest extends PostgresContainer {
     private CustomerRepository customerRepository;
     @Autowired
     private TransactionTemplate transactionTemplate;
+    @Autowired
+    private AccessTokenRepository accessTokenRepository;
     @Autowired
     private PasswordEncoder passwordEncoder;
 
@@ -155,16 +161,23 @@ class AuthServiceIntegrationTest extends PostgresContainer {
      */
 
     @Test
-    void login_WhenCredentialsAreValid_ShouldReturnExistingAccountWithoutChangingIt() {
+    void login_WhenCredentialsAreValid_ShouldReturnExistingUnchangedAccountWithAccessToken() {
         var loginRequest = new LoginRequest(email, PASSWORD);
         var initialUser = persistUser();
 
         var response = authService.login(loginRequest);
 
-        assertThat(response.id()).isEqualTo(initialUser.getId());
+        assertThat(response.accountId()).isEqualTo(initialUser.getId());
         assertThat(response.email()).isEqualTo(email);
         assertThat(response.role()).isEqualTo(UserRole.CUSTOMER);
         assertUserAndCustomerDidNotChange(initialUser, CustomerStatus.ACTIVE);
+        transactionTemplate.executeWithoutResult(status -> {
+            var persistedAccessToken = accessTokenRepository.findByTokenHash(
+                    calculateSha256Hash(response.accessToken())).orElseThrow();
+
+            assertThat(persistedAccessToken.getAccount()).isEqualTo(initialUser);
+            assertThat(persistedAccessToken.getExpiresAt()).isEqualTo(response.expiresAt());
+        });
     }
 
     @Test
@@ -277,5 +290,15 @@ class AuthServiceIntegrationTest extends PostgresContainer {
             return account;
 
         });
+    }
+
+    private String calculateSha256Hash(String rawToken) {
+        try {
+            byte[] tokenBytes = rawToken.getBytes(StandardCharsets.UTF_8);
+            byte[] tokenHashBytes = MessageDigest.getInstance("SHA-256").digest(tokenBytes);
+            return HexFormat.of().formatHex(tokenHashBytes);
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable.", exception);
+        }
     }
 }

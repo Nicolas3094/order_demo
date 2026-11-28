@@ -181,6 +181,36 @@ class AccessTokenRepositoryIntegrationTest extends PostgresContainer {
         assertThat(accessTokenRepository.findById(remainingTokenId)).isPresent();
     }
 
+    @Test
+    void shouldDeleteAllTokensOfDeletedAccountWithoutChangingOtherAccountOrItsTokens() {
+        var deletedAccount = persistAccount();
+        var remainingAccount = persistAccount();
+        UUID deletedAccountId = deletedAccount.getId();
+        UUID remainingAccountId = remainingAccount.getId();
+        UUID firstDeletedTokenId = accessTokenRepository.saveAndFlush(
+                createAccessToken(deletedAccount, TOKEN_HASH)).getId();
+        UUID secondDeletedTokenId = accessTokenRepository.saveAndFlush(
+                createAccessToken(deletedAccount, "b".repeat(64))).getId();
+        UUID remainingTokenId = accessTokenRepository.saveAndFlush(
+                createAccessToken(remainingAccount, "c".repeat(64))).getId();
+        entityManager.clear();
+
+        userAccountRepository.deleteById(deletedAccountId);
+        userAccountRepository.flush();
+        entityManager.clear();
+
+        assertThat(userAccountRepository.findById(deletedAccountId)).isEmpty();
+        assertThat(accessTokenRepository.findById(firstDeletedTokenId)).isEmpty();
+        assertThat(accessTokenRepository.findById(secondDeletedTokenId)).isEmpty();
+        var unchangedAccount = userAccountRepository.findById(remainingAccountId).orElseThrow();
+        var unchangedAccessToken = accessTokenRepository.findById(remainingTokenId).orElseThrow();
+        assertThat(unchangedAccount).usingRecursiveComparison().isEqualTo(remainingAccount);
+        assertThat(unchangedAccessToken.getAccount().getId()).isEqualTo(remainingAccountId);
+        assertThat(unchangedAccessToken.getTokenHash()).isEqualTo("c".repeat(64));
+        assertThat(unchangedAccessToken.getExpiresAt()).isEqualTo(EXPIRES_AT);
+        assertThat(customerRepository.findById(deletedAccount.getCustomerId())).isPresent();
+    }
+
     private UserAccountEntity persistAccount() {
         String email = UUID.randomUUID() + "@example.com";
         UUID customerId = customerRepository.saveAndFlush(new CustomerEntity(email, "Test Customer")).getId();

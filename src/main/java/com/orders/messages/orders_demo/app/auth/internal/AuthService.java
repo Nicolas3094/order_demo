@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
+import com.orders.messages.orders_demo.app.auth.api.LoginResponse;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.EmailAlreadyRegisteredException;
@@ -22,13 +23,16 @@ public class AuthService {
     private final UserAccountRepository userAccountRepository;
     private final CustomerInternalApi customerInternalApi;
     private final PasswordEncoder passwordEncoder;
+    private final AccessTokenService accessTokenService;
 
     public AuthService(UserAccountRepository userAccountRepository,
             CustomerInternalApi customerInternalApi,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            AccessTokenService accessTokenService) {
         this.userAccountRepository = userAccountRepository;
         this.customerInternalApi = customerInternalApi;
         this.passwordEncoder = passwordEncoder;
+        this.accessTokenService = accessTokenService;
     }
 
     @Transactional
@@ -49,7 +53,7 @@ public class AuthService {
     }
 
     @Transactional
-    public UserAccountResponse login(LoginRequest loginRequest) {
+    public LoginResponse login(LoginRequest loginRequest) {
 
         UserAccountEntity userAccountEntity = userAccountRepository.findByEmail(loginRequest.email())
                 .orElseThrow(InvalidCredentialsException::new);
@@ -58,7 +62,7 @@ public class AuthService {
 
         validateCustomerStatus(userAccountEntity.getCustomerId());
 
-        return UserAccountMapper.toResponse(userAccountEntity);
+        return accessTokenService.generateLoginToken(userAccountEntity);
     }
 
     private void validatePasswordAndEmail(LoginRequest loginRequest, UserAccountEntity userAccountEntity) {

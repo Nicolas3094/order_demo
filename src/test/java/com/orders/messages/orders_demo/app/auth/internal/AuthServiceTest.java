@@ -1,5 +1,6 @@
 package com.orders.messages.orders_demo.app.auth.internal;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,6 +23,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.dao.DataAccessResourceFailureException;
 
 import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
+import com.orders.messages.orders_demo.app.auth.api.LoginResponse;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.EmailAlreadyRegisteredException;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidCredentialsException;
@@ -44,6 +46,8 @@ class AuthServiceTest {
     private UserAccountRepository userAccountRepository;
     @Mock
     private CustomerInternalApi customerInternalApi;
+    @Mock
+    private AccessTokenService accessTokenService;
 
     @InjectMocks
     private AuthService authService;
@@ -146,12 +150,19 @@ class AuthServiceTest {
                 .status(CustomerStatus.ACTIVE)
                 .build());
         when(passwordEncoder.matches(PASSWORD, "encoded-password-hash")).thenReturn(true);
+        var expectedLoginResponse = new LoginResponse(
+                ACCOUNT_ID,
+                EMAIL,
+                UserRole.CUSTOMER,
+                "access_token",
+                "Bearer",
+                Instant.parse("2030-01-01T12:30:00Z"));
+        when(accessTokenService.generateLoginToken(userAccountEntity)).thenReturn(expectedLoginResponse);
 
-        var result = authService.login(loginRequest);
+        var loginResponse = authService.login(loginRequest);
 
-        assertThat(result.id()).isEqualTo(ACCOUNT_ID);
-        assertThat(result.email()).isEqualTo(EMAIL);
-        assertThat(result.role()).isEqualTo(UserRole.CUSTOMER);
+        assertThat(loginResponse).isEqualTo(expectedLoginResponse);
+        verify(accessTokenService).generateLoginToken(userAccountEntity);
     }
 
     @Test
@@ -165,6 +176,7 @@ class AuthServiceTest {
         verify(userAccountRepository).findByEmail(EMAIL);
         verify(customerInternalApi, never()).getCustomer(any());
         verify(passwordEncoder, never()).matches(any(), anyString());
+        verifyNoInteractions(accessTokenService);
     }
 
     @Test
@@ -183,6 +195,7 @@ class AuthServiceTest {
         var loginOrder = inOrder(passwordEncoder, customerInternalApi);
         loginOrder.verify(passwordEncoder).matches(PASSWORD, "encoded-password-hash");
         loginOrder.verify(customerInternalApi).getCustomer(CUSTOMER_ID);
+        verifyNoInteractions(accessTokenService);
     }
 
     @Test
@@ -206,6 +219,7 @@ class AuthServiceTest {
         var loginOrder = inOrder(passwordEncoder, customerInternalApi);
         loginOrder.verify(passwordEncoder).matches(PASSWORD, "encoded-password-hash");
         loginOrder.verify(customerInternalApi).getCustomer(CUSTOMER_ID);
+        verifyNoInteractions(accessTokenService);
     }
 
     @Test
@@ -221,6 +235,7 @@ class AuthServiceTest {
 
         verify(userAccountRepository).findByEmail(EMAIL);
         verifyNoInteractions(customerInternalApi);
+        verifyNoInteractions(accessTokenService);
     }
 
     @Test
@@ -237,6 +252,7 @@ class AuthServiceTest {
         verify(userAccountRepository).findByEmail("customer2@example.com");
         verifyNoInteractions(customerInternalApi);
         verify(passwordEncoder).matches(PASSWORD, "encoded-password-hash");
+        verifyNoInteractions(accessTokenService);
     }
 
     @Test
@@ -254,6 +270,7 @@ class AuthServiceTest {
         loginOrder.verify(passwordEncoder).matches(PASSWORD, "encoded-password-hash");
         loginOrder.verify(customerInternalApi).getCustomer(CUSTOMER_ID);
         verify(userAccountRepository, never()).save(any(UserAccountEntity.class));
+        verifyNoInteractions(accessTokenService);
     }
 
     private RegisterRequest createRegisterRequest() {
