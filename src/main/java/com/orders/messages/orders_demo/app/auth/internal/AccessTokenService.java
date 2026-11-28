@@ -9,10 +9,18 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Objects;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import com.orders.messages.orders_demo.app.auth.api.AuthenticatedUser;
 import com.orders.messages.orders_demo.app.auth.api.LoginResponse;
+import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidAccessTokenException;
+import com.orders.messages.orders_demo.app.customer.api.CustomerInternalApi;
+import com.orders.messages.orders_demo.app.customer.api.CustomerResponse;
+import com.orders.messages.orders_demo.app.customer.internal.CustomerStatus;
+import com.orders.messages.orders_demo.app.customer.internal.exceptions.CustomerNotFoundException;
 
 @Service
 public class AccessTokenService {
@@ -20,10 +28,13 @@ public class AccessTokenService {
     private final AccessTokenRepository accessTokenRepository;
     private final Clock clock;
     private final SecureRandom secureRandom = new SecureRandom();
+    private final CustomerInternalApi customerInternalApi;
 
-    public AccessTokenService(AccessTokenRepository accessTokenRepository, Clock clock) {
+    public AccessTokenService(AccessTokenRepository accessTokenRepository, Clock clock,
+            CustomerInternalApi customerInternalApi) {
         this.accessTokenRepository = accessTokenRepository;
         this.clock = clock;
+        this.customerInternalApi = customerInternalApi;
     }
 
     public LoginResponse generateLoginToken(UserAccountEntity userAccountEntity) {
@@ -45,6 +56,41 @@ public class AccessTokenService {
                 rawToken,
                 /* tokenType= */"Bearer",
                 expiresAt);
+    }
+
+    @Transactional(readOnly = true)
+    public AuthenticatedUser authenticate(String rawToken) {
+        if (Objects.isNull(rawToken) || rawToken.isBlank()) {
+            throw new InvalidAccessTokenException();
+        }
+
+        String hashToken = hashToken(rawToken);
+        Instant now = clock.instant();
+
+        var accessToken = accessTokenRepository.findByTokenHash(hashToken)
+                .orElseThrow(InvalidAccessTokenException::new);
+
+        if (!now.isBefore(accessToken.getExpiresAt())) {
+            throw new InvalidAccessTokenException();
+        }
+
+        CustomerResponse customer;
+        try {
+            customer = customerInternalApi.getCustomer(accessToken.getAccount().getCustomerId());
+        } catch (CustomerNotFoundException e) {
+            throw new InvalidAccessTokenException();
+        }
+
+        if (customer.status().equals(CustomerStatus.BLOCKED)) {
+            throw new InvalidAccessTokenException();
+        }
+
+        return new AuthenticatedUser(
+                accessToken.getAccount().getId(),
+                accessToken.getAccount().getCustomerId(),
+                accessToken.getAccount().getEmail(),
+                accessToken.getAccount().getRole());
+
     }
 
     private String generateToken() {

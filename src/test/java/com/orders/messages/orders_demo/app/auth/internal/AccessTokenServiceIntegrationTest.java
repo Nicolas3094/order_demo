@@ -18,13 +18,18 @@ import static org.mockito.Mockito.when;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidAccessTokenException;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
+import com.orders.messages.orders_demo.app.customer.internal.CustomerStatus;
 
 class AccessTokenServiceIntegrationTest extends PostgresContainer {
     private static final Instant FIXED_TIME = Instant.parse("2030-01-01T12:00:00Z");
@@ -175,6 +180,178 @@ class AccessTokenServiceIntegrationTest extends PostgresContainer {
             assertThat(accessTokenRepository.findById(rolledBackTokenId)).isEmpty();
             assertThat(userAccountRepository.findById(userAccount.getId())).isPresent();
             assertThat(customerRepository.findById(userAccount.getCustomerId())).isPresent();
+        });
+    }
+
+    /*
+     * AUTHENTICATE
+     */
+
+    @Test
+    void authenticate_WhenIssuedTokenIsValid_ShouldReturnIdentityWithoutChangingToken() {
+        var userAccount = persistAccount();
+        var loginResponse = accessTokenService.generateLoginToken(userAccount);
+        var initialAccessToken = readAndTrackToken(loginResponse.accessToken());
+
+        var authenticatedUser = accessTokenService.authenticate(loginResponse.accessToken());
+
+        assertThat(authenticatedUser.accountId()).isEqualTo(userAccount.getId());
+        assertThat(authenticatedUser.customerId()).isEqualTo(userAccount.getCustomerId());
+        assertThat(authenticatedUser.email()).isEqualTo(userAccount.getEmail());
+        assertThat(authenticatedUser.role()).isEqualTo(UserRole.CUSTOMER);
+        assertTokenDidNotChange(initialAccessToken, userAccount.getId());
+    }
+
+    @Test
+    void authenticate_WhenTokenWasNeverIssued_ShouldRejectAndKeepExistingTokenValid() {
+        var userAccount = persistAccount();
+        var loginResponse = accessTokenService.generateLoginToken(userAccount);
+        var initialAccessToken = readAndTrackToken(loginResponse.accessToken());
+        String unknownToken = "unknown-token-that-was-never-issued";
+
+        assertThatThrownBy(() -> accessTokenService.authenticate(unknownToken))
+                .isInstanceOf(InvalidAccessTokenException.class)
+                .hasMessage("Invalid or expired access token.");
+
+        assertTokenDidNotChange(initialAccessToken, userAccount.getId());
+        assertThat(accessTokenService.authenticate(loginResponse.accessToken()).accountId()).isEqualTo(userAccount.getId());
+        transactionTemplate.executeWithoutResult(status -> {
+            assertThat(accessTokenRepository.findByTokenHash(calculateSha256Hash(unknownToken))).isEmpty();
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = { 0, 1 })
+    void authenticate_WhenTokenExpiresExactlyNowOrHasExpired_ShouldRejectWithoutDeletingToken(
+            long secondsAfterExpiration) {
+        var userAccount = persistAccount();
+        var loginResponse = accessTokenService.generateLoginToken(userAccount);
+        var initialAccessToken = readAndTrackToken(loginResponse.accessToken());
+        when(clock.instant()).thenReturn(loginResponse.expiresAt().plusSeconds(secondsAfterExpiration));
+
+        assertThatThrownBy(() -> accessTokenService.authenticate(loginResponse.accessToken()))
+                .isInstanceOf(InvalidAccessTokenException.class)
+                .hasMessage("Invalid or expired access token.");
+
+        assertTokenDidNotChange(initialAccessToken, userAccount.getId());
+    }
+
+    @Test
+    void authenticate_WhenTokenExpiresOneNanosecondLater_ShouldAcceptWithoutRenewingToken() {
+        var userAccount = persistAccount();
+        var loginResponse = accessTokenService.generateLoginToken(userAccount);
+        var initialAccessToken = readAndTrackToken(loginResponse.accessToken());
+        when(clock.instant()).thenReturn(loginResponse.expiresAt().minusNanos(1));
+
+        var authenticatedUser = accessTokenService.authenticate(loginResponse.accessToken());
+
+        assertThat(authenticatedUser.accountId()).isEqualTo(userAccount.getId());
+        assertTokenDidNotChange(initialAccessToken, userAccount.getId());
+    }
+
+    @Test
+    void authenticate_WhenCustomerIsBlockedAfterTokenWasIssued_ShouldRejectExistingTokenWithoutChangingData() {
+        var userAccount = persistAccount();
+        var loginResponse = accessTokenService.generateLoginToken(userAccount);
+        var initialAccessToken = readAndTrackToken(loginResponse.accessToken());
+        transactionTemplate.executeWithoutResult(status -> {
+            var customer = customerRepository.findById(userAccount.getCustomerId()).orElseThrow();
+            customer.deactivate();
+            customerRepository.saveAndFlush(customer);
+        });
+
+        assertThatThrownBy(() -> accessTokenService.authenticate(loginResponse.accessToken()))
+                .isInstanceOf(InvalidAccessTokenException.class)
+                .hasMessage("Invalid or expired access token.");
+
+        assertTokenDidNotChange(initialAccessToken, userAccount.getId());
+        transactionTemplate.executeWithoutResult(status -> {
+            var unchangedAccount = userAccountRepository.findById(userAccount.getId()).orElseThrow();
+            var blockedCustomer = customerRepository.findById(userAccount.getCustomerId()).orElseThrow();
+            assertThat(unchangedAccount).usingRecursiveComparison().isEqualTo(userAccount);
+            assertThat(blockedCustomer.getStatus()).isEqualTo(CustomerStatus.BLOCKED);
+        });
+    }
+
+    @Test
+    void authenticate_WhenAssociatedCustomerWasDeleted_ShouldRejectWithoutChangingAccountOrToken() {
+        var userAccount = persistAccount();
+        var loginResponse = accessTokenService.generateLoginToken(userAccount);
+        var initialAccessToken = readAndTrackToken(loginResponse.accessToken());
+        customerRepository.deleteById(userAccount.getCustomerId());
+
+        assertThatThrownBy(() -> accessTokenService.authenticate(loginResponse.accessToken()))
+                .isInstanceOf(InvalidAccessTokenException.class)
+                .hasMessage("Invalid or expired access token.");
+
+        assertTokenDidNotChange(initialAccessToken, userAccount.getId());
+        transactionTemplate.executeWithoutResult(status -> {
+            var unchangedAccount = userAccountRepository.findById(userAccount.getId()).orElseThrow();
+            assertThat(unchangedAccount).usingRecursiveComparison().isEqualTo(userAccount);
+            assertThat(customerRepository.existsById(userAccount.getCustomerId())).isFalse();
+        });
+    }
+
+    @Test
+    void authenticate_WhenAccountRoleChanges_ShouldReturnCurrentRoleForExistingToken() {
+        var userAccount = persistAccount();
+        var loginResponse = accessTokenService.generateLoginToken(userAccount);
+        var initialAccessToken = readAndTrackToken(loginResponse.accessToken());
+        transactionTemplate.executeWithoutResult(status -> {
+            var persistedAccount = userAccountRepository.findById(userAccount.getId()).orElseThrow();
+            // Prepare a role change without adding a production setter only for this test.
+            ReflectionTestUtils.setField(persistedAccount, "role", UserRole.ADMIN);
+            userAccountRepository.saveAndFlush(persistedAccount);
+        });
+
+        var authenticatedUser = accessTokenService.authenticate(loginResponse.accessToken());
+
+        assertThat(loginResponse.role()).isEqualTo(UserRole.CUSTOMER);
+        assertThat(authenticatedUser.role()).isEqualTo(UserRole.ADMIN);
+        assertThat(authenticatedUser.accountId()).isEqualTo(userAccount.getId());
+        assertTokenDidNotChange(initialAccessToken, userAccount.getId());
+    }
+
+    @Test
+    void authenticate_WhenAccountIsDeleted_ShouldRejectItsTokenAndKeepOtherAccountTokenValid() {
+        var deletedAccount = persistAccount();
+        var remainingAccount = persistAccount();
+        var deletedAccountLoginResponse = accessTokenService.generateLoginToken(deletedAccount);
+        var remainingAccountLoginResponse = accessTokenService.generateLoginToken(remainingAccount);
+        var deletedAccountToken = readAndTrackToken(deletedAccountLoginResponse.accessToken());
+        var remainingAccountToken = readAndTrackToken(remainingAccountLoginResponse.accessToken());
+        userAccountRepository.deleteById(deletedAccount.getId());
+
+        assertThatThrownBy(() -> accessTokenService.authenticate(deletedAccountLoginResponse.accessToken()))
+                .isInstanceOf(InvalidAccessTokenException.class)
+                .hasMessage("Invalid or expired access token.");
+        var authenticatedUser = accessTokenService.authenticate(remainingAccountLoginResponse.accessToken());
+
+        assertThat(authenticatedUser.accountId()).isEqualTo(remainingAccount.getId());
+        assertTokenDidNotChange(remainingAccountToken, remainingAccount.getId());
+        transactionTemplate.executeWithoutResult(status -> {
+            assertThat(accessTokenRepository.findById(deletedAccountToken.getId())).isEmpty();
+            assertThat(userAccountRepository.findById(deletedAccount.getId())).isEmpty();
+            assertThat(customerRepository.findById(deletedAccount.getCustomerId())).isPresent();
+        });
+    }
+
+    private AccessTokenEntity readAndTrackToken(String rawToken) {
+        String tokenHash = calculateSha256Hash(rawToken);
+        return transactionTemplate.execute(status -> {
+            var persistedAccessToken = accessTokenRepository.findByTokenHash(tokenHash).orElseThrow();
+            tokenIds.add(persistedAccessToken.getId());
+            return persistedAccessToken;
+        });
+    }
+
+    private void assertTokenDidNotChange(AccessTokenEntity initialAccessToken, UUID expectedAccountId) {
+        transactionTemplate.executeWithoutResult(status -> {
+            var persistedAccessToken = accessTokenRepository.findById(initialAccessToken.getId()).orElseThrow();
+            assertThat(persistedAccessToken.getTokenHash()).isEqualTo(initialAccessToken.getTokenHash());
+            assertThat(persistedAccessToken.getExpiresAt()).isEqualTo(initialAccessToken.getExpiresAt());
+            assertThat(persistedAccessToken.getCreatedAt()).isEqualTo(initialAccessToken.getCreatedAt());
+            assertThat(persistedAccessToken.getAccount().getId()).isEqualTo(expectedAccountId);
         });
     }
 
