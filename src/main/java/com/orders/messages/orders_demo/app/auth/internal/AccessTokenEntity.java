@@ -1,0 +1,135 @@
+package com.orders.messages.orders_demo.app.auth.internal;
+
+import java.time.Instant;
+import java.util.Objects;
+import java.util.UUID;
+
+import org.hibernate.annotations.CreationTimestamp;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+
+@Entity
+@Table(name = "access_token", uniqueConstraints = {
+        @UniqueConstraint(name = "uk_token_hash", columnNames = "token_hash")
+})
+public class AccessTokenEntity {
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
+    private UUID id;
+
+    @Column(name = "token_hash", nullable = false, length = 64)
+    private String tokenHash;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "account_id", nullable = false)
+    private UserAccountEntity account;
+
+    @CreationTimestamp
+    private Instant createdAt;
+
+    @Column(nullable = false)
+    private Instant expiresAt;
+
+    public static class Builder {
+        private UUID id;
+        private UserAccountEntity account;
+        private String tokenHash;
+        private Instant expiresAt;
+
+        public AccessTokenEntity build() {
+            if (account == null) {
+                throw new IllegalStateException("Account is required.");
+            }
+            if (tokenHash == null) {
+                throw new IllegalStateException("Token hash is required.");
+            }
+            if (expiresAt == null) {
+                throw new IllegalStateException("Expiration date is required.");
+            }
+            return new AccessTokenEntity(this);
+        }
+
+        public Builder id(UUID id) {
+            this.id = id;
+            return this;
+        }
+
+        public Builder tokenHash(String tokenHash) {
+            this.tokenHash = Objects.requireNonNull(tokenHash);
+            if (tokenHash.isBlank()) {
+                throw new IllegalArgumentException("Token hash cannot be blank.");
+            }
+            return this;
+        }
+
+        public Builder expiresAt(Instant expiresAt) {
+            this.expiresAt = Objects.requireNonNull(expiresAt);
+            return this;
+        }
+
+        public Builder account(UserAccountEntity account) {
+            this.account = Objects.requireNonNull(account);
+            return this;
+        }
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    private AccessTokenEntity(Builder b) {
+        this.id = b.id;
+        this.account = b.account;
+        this.tokenHash = b.tokenHash;
+        this.expiresAt = b.expiresAt;
+    }
+
+    protected AccessTokenEntity() {
+    }
+
+    public UUID getId() {
+        return id;
+    }
+
+    public String getTokenHash() {
+        return tokenHash;
+    }
+
+    public UserAccountEntity getAccount() {
+        return account;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Instant getExpiresAt() {
+        return expiresAt;
+    }
+
+    @Override
+    public int hashCode() {
+        return AccessTokenEntity.class.hashCode();
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj)
+            return true;
+        if (!(obj instanceof AccessTokenEntity other))
+            return false;
+        if (this.id == other.id && other.id == null)
+            return false;
+        return Objects.equals(id, other.id);
+    }
+
+}
