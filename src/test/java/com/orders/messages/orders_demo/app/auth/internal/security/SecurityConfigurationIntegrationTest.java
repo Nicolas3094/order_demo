@@ -1,0 +1,215 @@
+package com.orders.messages.orders_demo.app.auth.internal.security;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
+import com.orders.messages.orders_demo.app.auth.api.LoginResponse;
+import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
+import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
+import com.orders.messages.orders_demo.app.auth.internal.AccessTokenEntity;
+import com.orders.messages.orders_demo.app.auth.internal.AccessTokenRepository;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
+
+@AutoConfigureMockMvc
+class SecurityConfigurationIntegrationTest extends PostgresContainer {
+    private static final String PASSWORD = "UnaClaveSegura123!";
+    private static final String ORDERS_PATH = "/api/v1/orders";
+
+    private final List<UUID> accountIds = new ArrayList<>();
+    private final List<UUID> customerIds = new ArrayList<>();
+
+    @Autowired
+    private MockMvc mockMvc;
+    @Autowired
+    private ObjectMapper objectMapper;
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+    @Autowired
+    private UserAccountRepository userAccountRepository;
+    @Autowired
+    private CustomerRepository customerRepository;
+    @Autowired
+    private AccessTokenRepository accessTokenRepository;
+
+    @AfterEach
+    void cleanUp() {
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            accountIds.forEach(userAccountRepository::deleteById);
+            userAccountRepository.flush();
+            customerIds.forEach(customerRepository::deleteById);
+            customerRepository.flush();
+        });
+        accountIds.clear();
+        customerIds.clear();
+    }
+
+    /*
+     * Public endpoints
+     */
+
+    @Test
+    void shouldAllowRegistrationWithoutTokenOrCsrfToken() throws Exception {
+        var registeredAccount = registerAccountThroughHttp();
+
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            assertThat(userAccountRepository.findById(registeredAccount.id())).isPresent();
+        });
+    }
+
+    @Test
+    void shouldAllowLoginWithoutTokenOrCsrfToken() throws Exception {
+        var registeredAccount = registerAccountThroughHttp();
+
+        var loginResponse = loginThroughHttp(registeredAccount.email());
+
+        assertThat(loginResponse.accountId()).isEqualTo(registeredAccount.id());
+        assertThat(loginResponse.accessToken()).isNotBlank();
+        assertThat(loginResponse.tokenType()).isEqualTo("Bearer");
+    }
+
+    /*
+     * Protected endpoints
+     */
+
+    @Test
+    void shouldRejectProtectedRequestWithoutTokenWith401() throws Exception {
+        mockMvc.perform(get(ORDERS_PATH))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void shouldRejectProtectedRequestWithUnsupportedAuthenticationSchemeWith401() throws Exception {
+        mockMvc.perform(get(ORDERS_PATH)
+                .header(HttpHeaders.AUTHORIZATION, "Basic credentials"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void shouldRejectProtectedRequestWithUnknownBearerTokenWith401() throws Exception {
+        mockMvc.perform(get(ORDERS_PATH)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer unknown-access-token"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void shouldRejectProtectedRequestWithExpiredTokenWithoutDeletingIt() throws Exception {
+        var registeredAccount = registerAccountThroughHttp();
+        String expiredRawToken = "expired-" + UUID.randomUUID();
+        String expiredTokenHash = calculateSha256Hash(expiredRawToken);
+        UUID expiredTokenId = persistExpiredToken(registeredAccount.id(), expiredTokenHash);
+
+        mockMvc.perform(get(ORDERS_PATH)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredRawToken))
+                .andExpect(status().isUnauthorized());
+
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            var persistedToken = accessTokenRepository.findById(expiredTokenId).orElseThrow();
+            assertThat(persistedToken.getTokenHash()).isEqualTo(expiredTokenHash);
+            assertThat(persistedToken.getAccount().getId()).isEqualTo(registeredAccount.id());
+        });
+    }
+
+    @Test
+    void shouldAllowProtectedRequestWithTokenIssuedByLoginWithoutCreatingHttpSession() throws Exception {
+        var registeredAccount = registerAccountThroughHttp();
+        var loginResponse = loginThroughHttp(registeredAccount.email());
+
+        var protectedRequestResult = mockMvc.perform(get(ORDERS_PATH)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$").isArray())
+                .andReturn();
+
+        assertThat(protectedRequestResult.getRequest().getSession(false)).isNull();
+        assertThat(protectedRequestResult.getResponse().getCookies()).isEmpty();
+    }
+
+    @Test
+    void shouldNotReuseAuthenticationForNextRequestWithoutToken() throws Exception {
+        var registeredAccount = registerAccountThroughHttp();
+        var loginResponse = loginThroughHttp(registeredAccount.email());
+
+        mockMvc.perform(get(ORDERS_PATH)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken()))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get(ORDERS_PATH))
+                .andExpect(status().isUnauthorized());
+    }
+
+    private UserAccountResponse registerAccountThroughHttp() throws Exception {
+        String accountEmail = UUID.randomUUID() + "@example.com";
+        var registerRequest = new RegisterRequest(accountEmail, PASSWORD, "Test Customer");
+
+        var registrationResult = mockMvc.perform(post("/api/v1/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(registerRequest)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.email").value(accountEmail))
+                .andReturn();
+
+        var registeredAccount = objectMapper.readValue(
+                registrationResult.getResponse().getContentAsString(), UserAccountResponse.class);
+        accountIds.add(registeredAccount.id());
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            var persistedAccount = userAccountRepository.findById(registeredAccount.id()).orElseThrow();
+            customerIds.add(persistedAccount.getCustomerId());
+        });
+        return registeredAccount;
+    }
+
+    private LoginResponse loginThroughHttp(String accountEmail) throws Exception {
+        var loginRequest = new LoginRequest(accountEmail, PASSWORD);
+        var loginResult = mockMvc.perform(post("/api/v1/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(loginRequest)))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(loginResult.getRequest().getSession(false)).isNull();
+        return objectMapper.readValue(loginResult.getResponse().getContentAsString(), LoginResponse.class);
+    }
+
+    private UUID persistExpiredToken(UUID accountId, String tokenHash) {
+        return transactionTemplate.execute(transactionStatus -> {
+            var persistedAccount = userAccountRepository.findById(accountId).orElseThrow();
+            var expiredAccessToken = AccessTokenEntity.builder()
+                    .account(persistedAccount)
+                    .tokenHash(tokenHash)
+                    .expiresAt(Instant.now().minusSeconds(60))
+                    .build();
+            return accessTokenRepository.saveAndFlush(expiredAccessToken).getId();
+        });
+    }
+
+    private String calculateSha256Hash(String rawToken) throws Exception {
+        byte[] tokenHashBytes = MessageDigest.getInstance("SHA-256")
+                .digest(rawToken.getBytes(StandardCharsets.UTF_8));
+        return HexFormat.of().formatHex(tokenHashBytes);
+    }
+}
