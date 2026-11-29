@@ -111,6 +111,15 @@ public class UserAccountEntity {
         return passwordHash;
     }
 
+    /** Replaces the stored hash after the service validates the password change. */
+    public void changePasswordHash(String passwordHash) {
+        Objects.requireNonNull(passwordHash, "Password hash must not be null.");
+        if (passwordHash.isBlank()) {
+            throw new IllegalArgumentException("Password hash cannot be blank.");
+        }
+        this.passwordHash = passwordHash;
+    }
+
     public UserRole getRole() {
         return role;
     }

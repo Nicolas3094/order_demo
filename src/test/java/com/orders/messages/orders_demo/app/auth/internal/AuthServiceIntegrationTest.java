@@ -24,6 +24,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.auth.api.ChangePasswordRequest;
 import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidCredentialsException;
@@ -239,6 +240,62 @@ class AuthServiceIntegrationTest extends PostgresContainer {
 
             assertThat(customerRepository.existsById(nonExistentId)).isFalse();
             assertThat(persistedUser).usingRecursiveComparison().isEqualTo(account);
+        });
+    }
+
+    /*
+     * CHANGE PASSWORD
+     */
+
+    @Test
+    void changePassword_WhenCredentialsAreValid_ShouldPersistNewHashAndRevokeExistingTokens() {
+        var initialUser = persistUser();
+        var firstLoginResponse = authService.login(new LoginRequest(email, PASSWORD));
+        var secondLoginResponse = authService.login(new LoginRequest(email, PASSWORD));
+        var changePasswordRequest = new ChangePasswordRequest(PASSWORD, "new-long-test-password");
+
+        authService.changePassword(initialUser.getId(), changePasswordRequest);
+
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            var persistedAccount = userAccountRepository.findById(initialUser.getId()).orElseThrow();
+            assertThat(passwordEncoder.matches(changePasswordRequest.newPassword(), persistedAccount.getPasswordHash()))
+                    .isTrue();
+            assertThat(passwordEncoder.matches(PASSWORD, persistedAccount.getPasswordHash())).isFalse();
+            assertThat(persistedAccount.getCustomerId()).isEqualTo(initialUser.getCustomerId());
+            assertThat(persistedAccount.getEmail()).isEqualTo(email);
+            assertThat(persistedAccount.getRole()).isEqualTo(initialUser.getRole());
+            assertThat(accessTokenRepository.findByTokenHash(calculateSha256Hash(firstLoginResponse.accessToken())))
+                    .isEmpty();
+            assertThat(accessTokenRepository.findByTokenHash(calculateSha256Hash(secondLoginResponse.accessToken())))
+                    .isEmpty();
+        });
+    }
+
+    @Test
+    void changePassword_WhenCallerTransactionFails_ShouldRestoreOriginalPasswordAndAllTokens() {
+        var initialUser = persistUser();
+        var firstLoginResponse = authService.login(new LoginRequest(email, PASSWORD));
+        var secondLoginResponse = authService.login(new LoginRequest(email, PASSWORD));
+        var changePasswordRequest = new ChangePasswordRequest(PASSWORD, "new-long-test-password");
+
+        assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(transactionStatus -> {
+            authService.changePassword(initialUser.getId(), changePasswordRequest);
+            var changedAccount = userAccountRepository.findById(initialUser.getId()).orElseThrow();
+            assertThat(passwordEncoder.matches(changePasswordRequest.newPassword(), changedAccount.getPasswordHash()))
+                    .isTrue();
+            assertThat(accessTokenRepository.findByTokenHash(calculateSha256Hash(firstLoginResponse.accessToken())))
+                    .isEmpty();
+            assertThat(accessTokenRepository.findByTokenHash(calculateSha256Hash(secondLoginResponse.accessToken())))
+                    .isEmpty();
+            throw new IllegalStateException("Caller transaction failed.");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("Caller transaction failed.");
+
+        assertUserAndCustomerDidNotChange(initialUser, CustomerStatus.ACTIVE);
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            assertThat(accessTokenRepository.findByTokenHash(calculateSha256Hash(firstLoginResponse.accessToken())))
+                    .isPresent();
+            assertThat(accessTokenRepository.findByTokenHash(calculateSha256Hash(secondLoginResponse.accessToken())))
+                    .isPresent();
         });
     }
 

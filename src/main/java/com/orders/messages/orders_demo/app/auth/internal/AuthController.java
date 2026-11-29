@@ -5,12 +5,14 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.orders.messages.orders_demo.app.auth.api.AuthenticatedUser;
+import com.orders.messages.orders_demo.app.auth.api.ChangePasswordRequest;
 import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
 import com.orders.messages.orders_demo.app.auth.api.LoginResponse;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
@@ -41,6 +43,15 @@ public class AuthController {
     @PostMapping("/logout-all")
     public ResponseEntity<Void> logoutAll(@AuthenticationPrincipal AuthenticatedUser authenticatedUser) {
         authService.logoutAll(authenticatedUser.accountId());
+        return ResponseEntity.noContent().build();
+    }
+
+    /** Changes the authenticated account's password and closes all its sessions. */
+    @PatchMapping("/password")
+    public ResponseEntity<Void> changePassword(
+            @AuthenticationPrincipal AuthenticatedUser authenticatedUser,
+            @Valid @RequestBody ChangePasswordRequest changePasswordRequest) {
+        authService.changePassword(authenticatedUser.accountId(), changePasswordRequest);
         return ResponseEntity.noContent().build();
     }
 

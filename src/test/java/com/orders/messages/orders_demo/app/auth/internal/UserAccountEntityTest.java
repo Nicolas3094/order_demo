@@ -172,6 +172,43 @@ class UserAccountEntityTest {
         assertThat(userAccounts.contains(userAccount)).isTrue();
     }
 
+    @Test
+    void changePasswordHash_WhenHashIsProvided_ShouldChangeOnlyPasswordHash() {
+        var userAccount = createValidUserAccountBuilder().id(UUID.randomUUID()).build();
+        UUID accountId = userAccount.getId();
+
+        userAccount.changePasswordHash("new-password-hash");
+
+        assertThat(userAccount.getPasswordHash()).isEqualTo("new-password-hash");
+        assertThat(userAccount.getId()).isEqualTo(accountId);
+        assertThat(userAccount.getCustomerId()).isEqualTo(CUSTOMER_ID);
+        assertThat(userAccount.getEmail()).isEqualTo(EMAIL);
+        assertThat(userAccount.getRole()).isEqualTo(UserRole.CUSTOMER);
+    }
+
+    @Test
+    void changePasswordHash_WhenHashIsNull_ShouldRejectAndKeepOriginalHash() {
+        var userAccount = createValidUserAccountBuilder().build();
+
+        assertThatThrownBy(() -> userAccount.changePasswordHash(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("Password hash must not be null.");
+
+        assertThat(userAccount.getPasswordHash()).isEqualTo(PASSWORD_HASH);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "", " ", "\t\n" })
+    void changePasswordHash_WhenHashIsBlank_ShouldRejectAndKeepOriginalHash(String blankHash) {
+        var userAccount = createValidUserAccountBuilder().build();
+
+        assertThatThrownBy(() -> userAccount.changePasswordHash(blankHash))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Password hash cannot be blank.");
+
+        assertThat(userAccount.getPasswordHash()).isEqualTo(PASSWORD_HASH);
+    }
+
     private UserAccountEntity.Builder createValidUserAccountBuilder() {
         return UserAccountEntity.builder().customerId(CUSTOMER_ID).email(EMAIL).passwordHash(PASSWORD_HASH);
     }

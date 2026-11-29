@@ -18,6 +18,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.EmailAlreadyRegisteredException;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.EmailNotFoundException;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidCredentialsException;
+import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidPasswordChangeException;
 import com.orders.messages.orders_demo.app.customer.internal.exceptions.CustomerNotFoundException;
 import com.orders.messages.orders_demo.app.customer.internal.exceptions.CustomerStateException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderItemStateException;
@@ -40,6 +41,12 @@ import jakarta.servlet.http.HttpServletRequest;
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(InvalidPasswordChangeException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidPasswordChange(
+            InvalidPasswordChangeException exception, HttpServletRequest request) {
+        return handleBadRequest(exception, request);
+    }
 
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ErrorResponse> handleAccessDeniedException(
