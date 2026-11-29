@@ -47,8 +47,7 @@ import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 class PaymentAccessIntegrationTest extends PostgresContainer {
     private static final String BASE_PATH = "/api/v1/orders/{orderId}/payments";
     private static final BigDecimal UNIT_PRICE = new BigDecimal("123.00");
-    private static final String ACCESS_DENIED_MESSAGE =
-            "You do not have permission to access this customer's resources.";
+    private static final String ACCESS_DENIED_MESSAGE = "You do not have permission to access this customer's resources.";
 
     @Autowired
     private MockMvc mockMvc;
@@ -134,7 +133,8 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
             var persistedPayments = paymentAttemptRepository.findByOrderId(orderId);
             assertThat(persistedPayments).hasSize(1);
             assertThat(persistedPayments.getFirst().getStatus()).isEqualTo(PaymentStatus.CREATED);
-            assertThat(persistedPayments.getFirst().getIdempotencyKey()).isEqualTo(createPaymentRequest.idempotencyKey());
+            assertThat(persistedPayments.getFirst().getIdempotencyKey())
+                    .isEqualTo(createPaymentRequest.idempotencyKey());
             assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
                     .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
             assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(8L);
@@ -158,7 +158,8 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    void shouldRejectAdministratorWhoDoesNotOwnOrderCreatingPaymentWithoutChangingOrderPaymentsOrStock() throws Exception {
+    void shouldRejectAdministratorWhoDoesNotOwnOrderCreatingPaymentWithoutChangingOrderPaymentsOrStock()
+            throws Exception {
         var initialCheckoutState = readCheckoutState(orderId);
         var createPaymentRequest = createPaymentAttemptRequest();
 
@@ -192,7 +193,6 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldRejectAnotherCustomerListingPaymentsWithRealToken() throws Exception {
-        var paymentResponse = createPaymentForOwner();
         var initialCheckoutState = readCheckoutState(orderId);
 
         mockMvc.perform(get(BASE_PATH, orderId)
@@ -457,7 +457,8 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     void shouldRejectReadingAnotherOrdersPaymentUnderOwnedOrderPath() throws Exception {
         var ownerPaymentResponse = createPaymentForOwner();
         UUID anotherOrderId = persistOrderWithItems(otherCustomerAccount.getCustomerId());
-        var anotherPaymentResponse = paymentAttemptService.createPaymentAttempt(anotherOrderId, createPaymentAttemptRequest());
+        var anotherPaymentResponse = paymentAttemptService.createPaymentAttempt(anotherOrderId,
+                createPaymentAttemptRequest());
         var initialOwnerCheckoutState = readCheckoutState(orderId);
         var initialOtherCheckoutState = readCheckoutState(anotherOrderId);
 
@@ -474,7 +475,8 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     void shouldRejectCancellingAnotherOrdersPaymentUnderOwnedOrderPathWithoutRestoringStock() throws Exception {
         createPaymentForOwner();
         UUID anotherOrderId = persistOrderWithItems(otherCustomerAccount.getCustomerId());
-        var anotherPaymentResponse = paymentAttemptService.createPaymentAttempt(anotherOrderId, createPaymentAttemptRequest());
+        var anotherPaymentResponse = paymentAttemptService.createPaymentAttempt(anotherOrderId,
+                createPaymentAttemptRequest());
         var initialOwnerCheckoutState = readCheckoutState(orderId);
         var initialOtherCheckoutState = readCheckoutState(anotherOrderId);
 

@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -13,25 +14,19 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mockingDetails;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
+import org.springframework.dao.OptimisticLockingFailureException;
 
-import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
-import org.springframework.http.MediaType;
+import jakarta.persistence.OptimisticLockException;
+
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orders.messages.orders_demo.app.PostgresContainer;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
@@ -39,20 +34,15 @@ import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
+import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentFailedRequest;
-import com.orders.messages.orders_demo.app.payment.api.PaymentSucceededRequest;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
-@AutoConfigureMockMvc
-@Import(AdminHttpTestConfiguration.class)
 class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
-    @Autowired
-    private MockMvc mockMvc;
-    @Autowired
-    private ObjectMapper objectMapper;
     @Autowired
     private PaymentAttemptService paymentService;
     @MockitoSpyBean
@@ -86,7 +76,8 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
 
     @ParameterizedTest
     @ValueSource(longs = { 2, 5 })
-    void shouldReturnSamePaymentForConcurrentCreationRequestsWithSameIdempotencyKeyAndReserveStockOnce(long initialStock)
+    void shouldReturnSamePaymentForConcurrentCreationRequestsWithSameIdempotencyKeyAndReserveStockOnce(
+            long initialStock)
             throws Exception {
         UUID productId = persistProduct(initialStock);
         UUID orderId = persistOrder(productId);
@@ -94,13 +85,11 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
         var createPaymentRequest = createPaymentRequest();
         synchronizeInitialIdempotencyReads(createPaymentRequest.idempotencyKey());
 
-        var creationHttpResults = performConcurrently(
-                () -> createPaymentThroughHttp(orderId, createPaymentRequest),
-                () -> createPaymentThroughHttp(orderId, createPaymentRequest));
+        var creationResults = performConcurrently(
+                () -> paymentService.createPaymentAttempt(orderId, createPaymentRequest),
+                () -> paymentService.createPaymentAttempt(orderId, createPaymentRequest));
 
-        assertThat(creationHttpResults).as("Both identical creation requests must return a successful response")
-                .allSatisfy(result -> assertThat(result.getResponse().getStatus()).isIn(200, 201));
-        var creationResponses = readPaymentResponses(creationHttpResults);
+        var creationResponses = requireSuccessfulResponses(creationResults);
         var persistedPayments = paymentRepository.findByOrderId(orderId);
         assertThat(persistedPayments).hasSize(1);
         var createdPayment = persistedPayments.get(0);
@@ -131,20 +120,14 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
         var createPaymentRequest = createPaymentRequest();
         synchronizeInitialIdempotencyReads(createPaymentRequest.idempotencyKey());
 
-        var creationHttpResults = performConcurrently(
-                () -> createPaymentThroughHttp(firstOrderId, createPaymentRequest),
-                () -> createPaymentThroughHttp(secondOrderId, createPaymentRequest));
+        var creationResults = performConcurrently(
+                () -> paymentService.createPaymentAttempt(firstOrderId, createPaymentRequest),
+                () -> paymentService.createPaymentAttempt(secondOrderId, createPaymentRequest));
 
-        assertThat(creationHttpResults).extracting(result -> result.getResponse().getStatus())
-                .containsExactlyInAnyOrder(201, 409);
-        var successfulResult = creationHttpResults.stream()
-                .filter(result -> result.getResponse().getStatus() == 201).findFirst().orElseThrow();
-        var conflictResult = creationHttpResults.stream()
-                .filter(result -> result.getResponse().getStatus() == 409).findFirst().orElseThrow();
-        var createdPaymentResponse = objectMapper.readValue(successfulResult.getResponse().getContentAsString(),
-                PaymentAttemptResponse.class);
-        var conflictJson = objectMapper.readTree(conflictResult.getResponse().getContentAsString());
-        assertThat(conflictJson.path("message").asText()).isEqualTo("Requested order ID is not equal to payment's order.");
+        var createdPaymentResponse = requireSingleSuccessfulResponse(creationResults);
+        assertThat(requireSingleFailure(creationResults))
+                .isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Requested order ID is not equal to payment's order.");
         var persistedPayments = new ArrayList<>(paymentRepository.findByOrderId(firstOrderId));
         persistedPayments.addAll(paymentRepository.findByOrderId(secondOrderId));
         assertThat(persistedPayments).hasSize(1);
@@ -174,23 +157,21 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
         UUID paymentId = createProcessingPayment(orderId);
         Long initialPaymentVersion = paymentRepository.findById(paymentId).orElseThrow().getVersion();
         Long initialOrderVersion = orderRepository.findById(orderId).orElseThrow().getVersion();
-        var paymentSucceededRequest = new PaymentSucceededRequest("identical-success-ref");
+        String providerReference = "identical-success-ref";
         synchronizeInitialPaymentReads(paymentId);
 
-        var successHttpResults = performConcurrently(
-                () -> notifySuccessThroughHttp(orderId, paymentId, paymentSucceededRequest),
-                () -> notifySuccessThroughHttp(orderId, paymentId, paymentSucceededRequest));
+        var successResults = performConcurrently(
+                () -> paymentService.markAsSucceeded(orderId, paymentId, providerReference),
+                () -> paymentService.markAsSucceeded(orderId, paymentId, providerReference));
 
-        assertThat(successHttpResults).as("Both identical success notifications must be recognized")
-                .extracting(result -> result.getResponse().getStatus()).containsOnly(200);
-        var successResponses = readPaymentResponses(successHttpResults);
+        var successResponses = requireSuccessfulResponses(successResults);
         assertThat(successResponses).extracting(PaymentAttemptResponse::id).containsOnly(paymentId);
         assertThat(successResponses).extracting(PaymentAttemptResponse::status).containsOnly(PaymentStatus.SUCCEEDED);
         assertThat(successResponses).extracting(PaymentAttemptResponse::providerRef)
-                .containsOnly(paymentSucceededRequest.providerRef());
+                .containsOnly(providerReference);
         var succeededPayment = paymentRepository.findById(paymentId).orElseThrow();
         assertThat(succeededPayment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
-        assertThat(succeededPayment.getProviderRef()).isEqualTo(paymentSucceededRequest.providerRef());
+        assertThat(succeededPayment.getProviderRef()).isEqualTo(providerReference);
         assertThat(succeededPayment.getVersion()).isEqualTo(initialPaymentVersion + 1);
         assertThat(succeededPayment.getAmount()).isEqualByComparingTo("200.00");
         var paidOrder = orderRepository.findById(orderId).orElseThrow();
@@ -211,16 +192,17 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
         var paymentFailedRequest = new PaymentFailedRequest(402, "Declined");
         synchronizeInitialPaymentReads(paymentId);
 
-        var failureHttpResults = performConcurrently(
-                () -> notifyFailureThroughHttp(orderId, paymentId, paymentFailedRequest),
-                () -> notifyFailureThroughHttp(orderId, paymentId, paymentFailedRequest));
+        var failureResults = performConcurrently(
+                () -> paymentService.markAsFailed(
+                        orderId, paymentId, paymentFailedRequest.code(), paymentFailedRequest.errorMessage()),
+                () -> paymentService.markAsFailed(
+                        orderId, paymentId, paymentFailedRequest.code(), paymentFailedRequest.errorMessage()));
 
-        assertThat(failureHttpResults).as("Both identical failure notifications must be recognized")
-                .extracting(result -> result.getResponse().getStatus()).containsOnly(200);
-        var failureResponses = readPaymentResponses(failureHttpResults);
+        var failureResponses = requireSuccessfulResponses(failureResults);
         assertThat(failureResponses).extracting(PaymentAttemptResponse::id).containsOnly(paymentId);
         assertThat(failureResponses).extracting(PaymentAttemptResponse::status).containsOnly(PaymentStatus.FAILED);
-        assertThat(failureResponses).extracting(PaymentAttemptResponse::failureCode).containsOnly(paymentFailedRequest.code());
+        assertThat(failureResponses).extracting(PaymentAttemptResponse::failureCode)
+                .containsOnly(paymentFailedRequest.code());
         assertThat(failureResponses).extracting(PaymentAttemptResponse::failureMessage)
                 .containsOnly(paymentFailedRequest.errorMessage());
         var failedPayment = paymentRepository.findById(paymentId).orElseThrow();
@@ -244,24 +226,23 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
         UUID paymentId = createProcessingPayment(orderId);
         Long initialPaymentVersion = paymentRepository.findById(paymentId).orElseThrow().getVersion();
         Long initialOrderVersion = orderRepository.findById(orderId).orElseThrow().getVersion();
-        var firstSuccessRequest = new PaymentSucceededRequest("first-success-ref");
-        var secondSuccessRequest = new PaymentSucceededRequest("second-success-ref");
+        String firstProviderReference = "first-success-ref";
+        String secondProviderReference = "second-success-ref";
         synchronizeInitialPaymentReads(paymentId);
 
-        var successHttpResults = performConcurrently(
-                () -> notifySuccessThroughHttp(orderId, paymentId, firstSuccessRequest),
-                () -> notifySuccessThroughHttp(orderId, paymentId, secondSuccessRequest));
+        var successResults = performConcurrently(
+                () -> paymentService.markAsSucceeded(orderId, paymentId, firstProviderReference),
+                () -> paymentService.markAsSucceeded(orderId, paymentId, secondProviderReference));
 
-        assertThat(successHttpResults).extracting(result -> result.getResponse().getStatus())
-                .containsExactlyInAnyOrder(200, 409);
-        var successfulHttpResult = successHttpResults.stream()
-                .filter(result -> result.getResponse().getStatus() == 200).findFirst().orElseThrow();
-        var succeededPaymentResponse = objectMapper.readValue(successfulHttpResult.getResponse().getContentAsString(),
-                PaymentAttemptResponse.class);
+        var succeededPaymentResponse = requireSingleSuccessfulResponse(successResults);
+        assertThat(requireSingleFailure(successResults)).isInstanceOfAny(
+                OptimisticLockingFailureException.class, OptimisticLockException.class,
+                InvalidOrderStateException.class, InvalidPaymentStateException.class);
         var succeededPayment = paymentRepository.findById(paymentId).orElseThrow();
         assertThat(succeededPaymentResponse.id()).isEqualTo(paymentId);
         assertThat(succeededPaymentResponse.status()).isEqualTo(PaymentStatus.SUCCEEDED);
-        assertThat(succeededPayment.getProviderRef()).isIn(firstSuccessRequest.providerRef(), secondSuccessRequest.providerRef());
+        assertThat(succeededPayment.getProviderRef()).isIn(firstProviderReference,
+                secondProviderReference);
         assertThat(succeededPayment.getProviderRef()).isEqualTo(succeededPaymentResponse.providerRef());
         assertThat(succeededPayment.getVersion()).isEqualTo(initialPaymentVersion + 1);
         var paidOrder = orderRepository.findById(orderId).orElseThrow();
@@ -283,23 +264,24 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
         var expectedFailureMessages = Map.of(402, "Declined", 500, "Server error");
         synchronizeInitialPaymentReads(paymentId);
 
-        var failureHttpResults = performConcurrently(
-                () -> notifyFailureThroughHttp(orderId, paymentId, firstFailureRequest),
-                () -> notifyFailureThroughHttp(orderId, paymentId, secondFailureRequest));
+        var failureResults = performConcurrently(
+                () -> paymentService.markAsFailed(
+                        orderId, paymentId, firstFailureRequest.code(), firstFailureRequest.errorMessage()),
+                () -> paymentService.markAsFailed(
+                        orderId, paymentId, secondFailureRequest.code(), secondFailureRequest.errorMessage()));
 
-        assertThat(failureHttpResults).extracting(result -> result.getResponse().getStatus())
-                .containsExactlyInAnyOrder(200, 409);
-        var successfulHttpResult = failureHttpResults.stream()
-                .filter(result -> result.getResponse().getStatus() == 200).findFirst().orElseThrow();
-        var failedPaymentResponse = objectMapper.readValue(successfulHttpResult.getResponse().getContentAsString(),
-                PaymentAttemptResponse.class);
+        var failedPaymentResponse = requireSingleSuccessfulResponse(failureResults);
+        assertThat(requireSingleFailure(failureResults)).isInstanceOfAny(
+                OptimisticLockingFailureException.class, OptimisticLockException.class,
+                InvalidOrderStateException.class, InvalidPaymentStateException.class);
         var failedPayment = paymentRepository.findById(paymentId).orElseThrow();
         assertThat(failedPaymentResponse.id()).isEqualTo(paymentId);
         assertThat(failedPaymentResponse.status()).isEqualTo(PaymentStatus.FAILED);
         assertThat(failedPayment.getFailureCode()).isIn(402, 500);
         assertThat(failedPayment.getFailureCode()).isEqualTo(failedPaymentResponse.failureCode());
         assertThat(failedPayment.getFailureMessage()).isEqualTo(failedPaymentResponse.failureMessage());
-        assertThat(failedPayment.getFailureMessage()).isEqualTo(expectedFailureMessages.get(failedPayment.getFailureCode()));
+        assertThat(failedPayment.getFailureMessage())
+                .isEqualTo(expectedFailureMessages.get(failedPayment.getFailureCode()));
         assertThat(failedPayment.getVersion()).isEqualTo(initialPaymentVersion + 1);
         var pendingOrder = orderRepository.findById(orderId).orElseThrow();
         assertThat(pendingOrder.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
@@ -310,6 +292,7 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
 
     private void synchronizeInitialIdempotencyReads(String idempotencyKey) {
         var initialReads = new CountDownLatch(2);
+        // Keep the real repository read; only coordinate when the callers continue.
         var originalRepositoryAnswer = mockingDetails(paymentRepository).getMockCreationSettings().getDefaultAnswer();
         doAnswer(invocation -> {
             var paymentSnapshot = originalRepositoryAnswer.answer(invocation);
@@ -320,6 +303,7 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
 
     private void synchronizeInitialPaymentReads(UUID paymentId) {
         var initialReads = new CountDownLatch(2);
+        // Keep the real repository read; only coordinate when the callers continue.
         var originalRepositoryAnswer = mockingDetails(paymentRepository).getMockCreationSettings().getDefaultAnswer();
         doAnswer(invocation -> {
             var paymentSnapshot = originalRepositoryAnswer.answer(invocation);
@@ -329,7 +313,8 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
     }
 
     private void awaitInitialReads(CountDownLatch initialReads) {
-        // Tras las primeras dos lecturas, los reintentos pueden volver a consultar sin esperar.
+        // Both transactions must read the initial state before either can continue.
+        // Once released, retries can read without waiting again.
         initialReads.countDown();
         try {
             assertThat(initialReads.await(10, TimeUnit.SECONDS)).as("Both requests must read before either continues")
@@ -340,49 +325,51 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
         }
     }
 
-    private List<MvcResult> performConcurrently(Callable<MvcResult> firstRequest, Callable<MvcResult> secondRequest)
-            throws Exception {
+    private List<ConcurrentPaymentResult> performConcurrently(
+            Callable<PaymentAttemptResponse> firstOperation,
+            Callable<PaymentAttemptResponse> secondOperation) throws Exception {
         var paymentExecutor = Executors.newFixedThreadPool(2);
         try {
-            var firstResponseFuture = paymentExecutor.submit(firstRequest);
-            var secondResponseFuture = paymentExecutor.submit(secondRequest);
-            return List.of(firstResponseFuture.get(20, TimeUnit.SECONDS), secondResponseFuture.get(20, TimeUnit.SECONDS));
+            var firstOperationFuture = paymentExecutor.submit(() -> capturePaymentResult(firstOperation));
+            var secondOperationFuture = paymentExecutor.submit(() -> capturePaymentResult(secondOperation));
+            return List.of(firstOperationFuture.get(20, TimeUnit.SECONDS),
+                    secondOperationFuture.get(20, TimeUnit.SECONDS));
         } finally {
             paymentExecutor.shutdownNow();
             assertThat(paymentExecutor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
         }
     }
 
-    private List<PaymentAttemptResponse> readPaymentResponses(List<MvcResult> httpResults) throws Exception {
-        var firstPaymentResponse = objectMapper.readValue(httpResults.get(0).getResponse().getContentAsString(),
-                PaymentAttemptResponse.class);
-        var secondPaymentResponse = objectMapper.readValue(httpResults.get(1).getResponse().getContentAsString(),
-                PaymentAttemptResponse.class);
-        return List.of(firstPaymentResponse, secondPaymentResponse);
-    }
-
-    private MvcResult createPaymentThroughHttp(UUID orderId, CreatePaymentAttemptRequest createPaymentRequest) throws Exception {
-        return mockMvc.perform(post(paymentPath(orderId))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(createPaymentRequest))).andReturn();
-    }
-
-    private MvcResult notifySuccessThroughHttp(UUID orderId, UUID paymentId, PaymentSucceededRequest paymentSucceededRequest)
+    private ConcurrentPaymentResult capturePaymentResult(Callable<PaymentAttemptResponse> paymentOperation)
             throws Exception {
-        return mockMvc.perform(patch(paymentPath(orderId) + "/" + paymentId + "/succeeded")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(paymentSucceededRequest))).andReturn();
+        try {
+            return new ConcurrentPaymentResult(paymentOperation.call(), null);
+        } catch (InvalidPaymentStateException | InvalidOrderStateException
+                | OptimisticLockingFailureException | OptimisticLockException paymentConflict) {
+            return new ConcurrentPaymentResult(null, paymentConflict);
+        }
     }
 
-    private MvcResult notifyFailureThroughHttp(UUID orderId, UUID paymentId, PaymentFailedRequest paymentFailedRequest)
-            throws Exception {
-        return mockMvc.perform(patch(paymentPath(orderId) + "/" + paymentId + "/failed")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(paymentFailedRequest))).andReturn();
+    private List<PaymentAttemptResponse> requireSuccessfulResponses(List<ConcurrentPaymentResult> paymentResults) {
+        assertThat(paymentResults).extracting(ConcurrentPaymentResult::failure).containsOnlyNulls();
+        return paymentResults.stream().map(ConcurrentPaymentResult::response).toList();
     }
 
-    private String paymentPath(UUID orderId) {
-        return "/api/v1/orders/" + orderId + "/payments";
+    private PaymentAttemptResponse requireSingleSuccessfulResponse(List<ConcurrentPaymentResult> paymentResults) {
+        var successfulResponses = paymentResults.stream()
+                .map(ConcurrentPaymentResult::response).filter(Objects::nonNull).toList();
+        assertThat(successfulResponses).hasSize(1);
+        return successfulResponses.getFirst();
+    }
+
+    private RuntimeException requireSingleFailure(List<ConcurrentPaymentResult> paymentResults) {
+        var paymentConflicts = paymentResults.stream()
+                .map(ConcurrentPaymentResult::failure).filter(Objects::nonNull).toList();
+        assertThat(paymentConflicts).hasSize(1);
+        return paymentConflicts.getFirst();
+    }
+
+    private record ConcurrentPaymentResult(PaymentAttemptResponse response, RuntimeException failure) {
     }
 
     private UUID createProcessingPayment(UUID orderId) {

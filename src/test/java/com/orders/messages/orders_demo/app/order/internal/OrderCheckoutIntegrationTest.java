@@ -6,12 +6,15 @@ import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 
 import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
+
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -21,14 +24,17 @@ import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
+import com.orders.messages.orders_demo.app.auth.api.LoginResponse;
+import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
+import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
-import com.orders.messages.orders_demo.app.customer.api.CreateCustomerRequest;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderItemRequest;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderRequest;
@@ -63,17 +69,26 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
     @Autowired
     private PaymentAttemptRepository paymentAttemptRepository;
     @Autowired
+    private UserAccountRepository userAccountRepository;
+    @Autowired
     private TransactionTemplate transactionTemplate;
+
+    private String ownerAuthorization;
+    private String email;
+    private UserAccountEntity ownerAccount;
 
     private final List<UUID> orderIds = new ArrayList<>();
     private final List<UUID> orderItemsIds = new ArrayList<>();
     private final List<UUID> customerIds = new ArrayList<>();
     private final List<UUID> productIds = new ArrayList<>();
     private final List<UUID> paymentsIds = new ArrayList<>();
+    private final List<UUID> accountsId = new ArrayList<>();
 
-    private static final String CUSTOMER_BASE_PATH = "/api/v1/customers";
     private static final String PRODUCT_BASE_PATH = "/api/v1/products";
     private static final String ORDER_BASE_PATH = "/api/v1/orders";
+    private static final String AUTH_BASE_PATH = "/api/v1/auth";
+    private static final String PASSWORD = "strong_password";
+    private static final String NAME = "user name";
 
     @AfterEach
     private void cleanUp() {
@@ -88,12 +103,26 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
             productRepository.flush();
             paymentsIds.forEach(paymentAttemptRepository::deleteById);
             paymentAttemptRepository.flush();
+            accountsId.forEach(userAccountRepository::deleteById);
+            userAccountRepository.flush();
         });
         orderItemsIds.clear();
         orderIds.clear();
         customerIds.clear();
         productIds.clear();
         paymentsIds.clear();
+        accountsId.clear();
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        email = UUID.randomUUID() + "@email.com";
+        var request = new RegisterRequest(email, PASSWORD, NAME);
+        var responseAccount = register(request);
+        ownerAccount = userAccountRepository.findById(responseAccount.id()).orElseThrow();
+        customerIds.add(ownerAccount.getCustomerId());
+        var login = login(new LoginRequest(email, PASSWORD));
+        ownerAuthorization = "Bearer " + login.accessToken();
     }
 
     @Test
@@ -101,9 +130,8 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
         final String idempotencyKey = "IDEMPOTENCY-KEY";
         final String sku = "SKU-123";
 
-        UUID customerId = postCustomer();
         UUID productId = postProduct(sku, "123.00", 5L);
-        UUID orderId = postOrder(customerId);
+        UUID orderId = postOrder(ownerAccount.getCustomerId());
         addOrderItem(orderId, sku, 2L);
         UUID paymentId = postPaymentAttempt(orderId, idempotencyKey);
         startProcessingPayment(orderId, paymentId, idempotencyKey);
@@ -130,13 +158,14 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
         final String sku = "SKU-INSUFFICIENT";
         var request = new CreateOrderItemRequest(sku, 4L);
 
-        UUID customerId = postCustomer();
         UUID productId = postProduct(sku, "123.00", 5L);
-        UUID orderId = postOrder(customerId);
+        UUID orderId = postOrder(ownerAccount.getCustomerId());
         OrderItemResponse existingItem = addOrderItem(orderId, sku, 2L);
-        mockMvc.perform(post("/api/v1/orders/{orderId}/items", orderId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
+        mockMvc.perform(
+                post("/api/v1/orders/{orderId}/items", orderId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request))
+                        .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(status().isConflict())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.status").value(409))
@@ -166,9 +195,8 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
         final String sku = "SKU-FAILED-PAYMENT";
         final String idempotencyKey = UUID.randomUUID().toString();
 
-        UUID customerId = postCustomer();
         UUID productId = postProduct(sku, "123.00", 5L);
-        UUID orderId = postOrder(customerId);
+        UUID orderId = postOrder(ownerAccount.getCustomerId());
         OrderItemResponse existingItem = addOrderItem(orderId, sku, 2L);
         UUID paymentId = postPaymentAttempt(orderId, idempotencyKey);
         startProcessingPayment(orderId, paymentId, idempotencyKey);
@@ -213,25 +241,27 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
     void shouldRejectPaymentForCancelledOrderThroughHttpWithoutCreatingPaymentOrChangingRestoredStock()
             throws Exception {
         final String sku = "SKU-CANCELLED-ORDER";
+        var request = new CreatePaymentAttemptRequest(PaymentProvider.NONE, UUID.randomUUID().toString());
 
-        UUID customerId = postCustomer();
         UUID productId = postProduct(sku, "123.00", 5L);
-        UUID orderId = postOrder(customerId);
+        UUID orderId = postOrder(ownerAccount.getCustomerId());
         OrderItemResponse existingItem = addOrderItem(orderId, sku, 2L);
-        mockMvc.perform(patch("/api/v1/orders/{orderId}/cancel", orderId))
+        mockMvc.perform(
+                patch("/api/v1/orders/{orderId}/cancel", orderId)
+                        .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.id").value(orderId.toString()))
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
-
         transactionTemplate.executeWithoutResult(status -> {
             assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(5L);
             assertThat(paymentAttemptRepository.findByOrderId(orderId)).isEmpty();
         });
-        var request = new CreatePaymentAttemptRequest(PaymentProvider.NONE, UUID.randomUUID().toString());
-        mockMvc.perform(post("/api/v1/orders/{orderId}/payments", orderId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
+        mockMvc.perform(
+                post("/api/v1/orders/{orderId}/payments", orderId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request))
+                        .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(status().isConflict())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.status").value(409))
@@ -262,18 +292,22 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
         var request = new CreatePaymentAttemptRequest(PaymentProvider.NONE, idempotencyKey);
 
         UUID productId = postProduct(sku, "123.00", 5L);
-        UUID firstOrderId = postOrder(postCustomer());
+        UUID firstOrderId = postOrder(ownerAccount.getCustomerId());
         addOrderItem(firstOrderId, sku, 1L);
         UUID firstPaymentId = postPaymentAttempt(firstOrderId, idempotencyKey);
-        UUID secondOrderId = postOrder(postCustomer());
+        startProcessingPayment(firstOrderId, firstPaymentId, idempotencyKey);
+        markPaymentAsSucceeded(firstOrderId, firstPaymentId, idempotencyKey);
+        UUID secondOrderId = postOrder(ownerAccount.getCustomerId());
         addOrderItem(secondOrderId, sku, 2L);
         UUID secondPaymentId = postPaymentAttempt(secondOrderId, UUID.randomUUID().toString());
         var originalPayments = transactionTemplate.execute(status -> paymentAttemptRepository.findAll().stream()
                 .map(payment -> List.of(payment.getId(), objectMapper.valueToTree(payment)))
                 .toList());
-        mockMvc.perform(post("/api/v1/orders/{orderId}/payments", secondOrderId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
+        mockMvc.perform(
+                post("/api/v1/orders/{orderId}/payments", secondOrderId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request))
+                        .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(status().isConflict())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.status").value(409))
@@ -293,7 +327,7 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
             assertThat(paymentAttemptRepository.findByOrderId(secondOrderId))
                     .extracting(payment -> payment.getId()).containsExactly(secondPaymentId);
             assertThat(orderRepository.findById(firstOrderId).orElseThrow().getStatus())
-                    .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
+                    .isEqualTo(OrderStatus.PAID);
             assertThat(orderRepository.findById(secondOrderId).orElseThrow().getStatus())
                     .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
             assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(2L);
@@ -306,9 +340,8 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
         final String sku = "SKU-PAID-ORDER";
         final String idempotencyKey = UUID.randomUUID().toString();
 
-        UUID customerId = postCustomer();
         UUID productId = postProduct(sku, "123.00", 5L);
-        UUID orderId = postOrder(customerId);
+        UUID orderId = postOrder(ownerAccount.getCustomerId());
         OrderItemResponse item = addOrderItem(orderId, sku, 2L);
         UUID paymentId = postPaymentAttempt(orderId, idempotencyKey);
         startProcessingPayment(orderId, paymentId, idempotencyKey);
@@ -318,15 +351,18 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
 
         var requests = List.of(
                 post("/api/v1/orders/{orderId}/items", orderId)
+                        .header(HttpHeaders.AUTHORIZATION, ownerAuthorization)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new CreateOrderItemRequest(sku, 1L))),
                 patch("/api/v1/orders/{orderId}/items/{itemId}/quantity", orderId, item.id())
+                        .header(HttpHeaders.AUTHORIZATION, ownerAuthorization)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"quanity\":3}"),
                 patch("/api/v1/orders/{orderId}/items/{itemId}/price", orderId, item.id())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"unitPrice\":200.00}"),
-                delete("/api/v1/orders/{orderId}/items/{itemId}", orderId, item.id()));
+                delete("/api/v1/orders/{orderId}/items/{itemId}", orderId, item.id())
+                        .header(HttpHeaders.AUTHORIZATION, ownerAuthorization));
 
         for (var request : requests) {
             mockMvc.perform(request)
@@ -359,9 +395,11 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
     private OrderItemResponse addOrderItem(UUID orderId, String sku, Long quantity) throws Exception {
         var request = new CreateOrderItemRequest(sku, quantity);
 
-        var resultMvc = mockMvc.perform(post("/api/v1/orders/{orderId}/items", orderId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
+        var resultMvc = mockMvc.perform(
+                post("/api/v1/orders/{orderId}/items", orderId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request))
+                        .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(status().isCreated())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.sku").value(sku))
@@ -400,7 +438,8 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
     private PaymentAttemptResponse startProcessingPayment(UUID orderId, UUID paymentId, String idempotencyKey)
             throws Exception {
         var resultMvc = mockMvc
-                .perform(patch("/api/v1/orders/{orderId}/payments/{paymentId}/processing", orderId, paymentId))
+                .perform(
+                        patch("/api/v1/orders/{orderId}/payments/{paymentId}/processing", orderId, paymentId))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.id").value(paymentId.toString()))
@@ -420,9 +459,11 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
         CreatePaymentAttemptRequest paymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.NONE,
                 idempotencyKey);
 
-        var resultMvc = mockMvc.perform(post("/api/v1/orders/{orderId}/payments", orderId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(paymentRequest)))
+        var resultMvc = mockMvc.perform(
+                post("/api/v1/orders/{orderId}/payments", orderId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(paymentRequest))
+                        .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.provider").value("NONE"))
@@ -439,9 +480,11 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
     }
 
     private UUID postOrder(UUID customerId) throws Exception {
-        MvcResult resultMvc = mockMvc.perform(post(ORDER_BASE_PATH)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(createOrderRequest(customerId))))
+        MvcResult resultMvc = mockMvc.perform(
+                post(ORDER_BASE_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createOrderRequest(customerId)))
+                        .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.customerId").value(customerId.toString()))
@@ -460,8 +503,10 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
     private UUID postProduct(String sku, String unitPrice, Long stock) throws Exception {
         var productRequest = createProductRequest(sku, unitPrice, stock);
 
-        var result = mockMvc.perform(post(PRODUCT_BASE_PATH).contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(productRequest)))
+        var result = mockMvc.perform(
+                post(PRODUCT_BASE_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(productRequest)))
                 .andExpect(status().isCreated())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.sku").value(sku))
@@ -475,24 +520,43 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
         return response.id();
     }
 
-    private UUID postCustomer() throws Exception {
-        var request = new CreateCustomerRequest(UUID.randomUUID().toString() + "@email.com",
-                "Test Customer");
+    private UserAccountResponse register(RegisterRequest request) throws Exception {
 
-        var result = mockMvc.perform(post(CUSTOMER_BASE_PATH)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
+        var result = mockMvc.perform(
+                post(AUTH_BASE_PATH + "/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.id").isNotEmpty())
-                .andExpect(jsonPath("$.status").value("ACTIVE"))
-                .andReturn();
+                .andExpect(jsonPath("$.email").value(request.email()))
+                .andExpect(jsonPath("$.role").value("CUSTOMER"));
+        var response = objectMapper.readValue(result.andReturn().getResponse().getContentAsString(),
+                UserAccountResponse.class);
 
-        UUID customerId = UUID
-                .fromString(objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asText());
+        accountsId.add(response.id());
 
-        customerIds.add(customerId);
+        return response;
+    }
 
-        return customerId;
+    private LoginResponse login(LoginRequest request) throws Exception {
+        var result = mockMvc.perform(
+                post(AUTH_BASE_PATH + "/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.email").value(request.email()))
+                .andExpect(jsonPath("$.customerId").value(ownerAccount.getCustomerId().toString()))
+                .andExpect(jsonPath("$.role").value(ownerAccount.getRole().toString()))
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.expiresAt").isNotEmpty());
+
+        var response = objectMapper.readValue(result.andReturn().getResponse().getContentAsString(),
+                LoginResponse.class);
+
+        return response;
     }
 
     private CreateProductRequest createProductRequest(String sku, String unitPrice, Long stock) {
