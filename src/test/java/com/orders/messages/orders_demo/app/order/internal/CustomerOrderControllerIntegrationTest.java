@@ -12,6 +12,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+
+import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -21,6 +24,7 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 
 @AutoConfigureMockMvc
+@Import(AdminHttpTestConfiguration.class)
 public class CustomerOrderControllerIntegrationTest extends PostgresContainer {
     @Autowired
     private MockMvc mockMvc;

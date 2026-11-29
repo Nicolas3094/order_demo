@@ -9,11 +9,19 @@ import org.junit.jupiter.api.Test;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
+import org.springframework.context.annotation.Import;
+
+import com.orders.messages.orders_demo.app.auth.internal.AccessTokenService;
+import com.orders.messages.orders_demo.app.auth.internal.security.SecurityConfiguration;
+import com.orders.messages.orders_demo.app.auth.internal.security.CustomerAccessPolicy;
+import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
+
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -29,11 +37,13 @@ import com.orders.messages.orders_demo.app.order.api.CreateOrderItemRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeQuantityRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeUnitPriceRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemResponse;
+import com.orders.messages.orders_demo.app.order.api.OrderResponse;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderItemStateException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderItemNotFoundException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
 
 @WebMvcTest(OrderItemController.class)
+@Import({SecurityConfiguration.class, AdminHttpTestConfiguration.class, CustomerAccessPolicy.class})
 public class OrderItemControllerTest {
 
     @Autowired
@@ -42,7 +52,13 @@ public class OrderItemControllerTest {
     private ObjectMapper objectMapper;
 
     @MockitoBean
+    private AccessTokenService accessTokenService;
+
+    @MockitoBean
     private OrderItemService orderItemService;
+
+    @MockitoBean
+    private OrderService orderService;
 
     private UUID orderId;
     private UUID orderItemId;
@@ -56,6 +72,8 @@ public class OrderItemControllerTest {
     public void setup() {
         orderId = UUID.randomUUID();
         orderItemId = UUID.randomUUID();
+        lenient().when(orderService.getOrder(orderId)).thenReturn(
+                OrderResponse.builder().setId(orderId).customerId(UUID.randomUUID()).build());
     }
 
     @Test

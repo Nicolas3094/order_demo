@@ -18,6 +18,12 @@ import static org.mockito.Mockito.when;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
+import org.springframework.context.annotation.Import;
+
+import com.orders.messages.orders_demo.app.auth.internal.AccessTokenService;
+import com.orders.messages.orders_demo.app.auth.internal.security.SecurityConfiguration;
+import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
+
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -41,11 +47,15 @@ import com.orders.messages.orders_demo.app.product.internal.exceptions.InvalidPr
 import com.orders.messages.orders_demo.app.product.internal.exceptions.ProductNotFoundException;
 
 @WebMvcTest(ProductController.class)
+@Import({SecurityConfiguration.class, AdminHttpTestConfiguration.class})
 public class ProductControllerTest {
     @Autowired
     private MockMvc mvc;
     @Autowired
     private ObjectMapper objectMapper;
+
+    @MockitoBean
+    private AccessTokenService accessTokenService;
 
     @MockitoBean
     private ProductService productService;

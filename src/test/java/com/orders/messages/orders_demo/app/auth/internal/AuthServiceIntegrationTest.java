@@ -167,7 +167,7 @@ class AuthServiceIntegrationTest extends PostgresContainer {
 
         var response = authService.login(loginRequest);
 
-        assertThat(response.accountId()).isEqualTo(initialUser.getId());
+        assertThat(response.customerId()).isEqualTo(initialUser.getCustomerId());
         assertThat(response.email()).isEqualTo(email);
         assertThat(response.role()).isEqualTo(UserRole.CUSTOMER);
         assertUserAndCustomerDidNotChange(initialUser, CustomerStatus.ACTIVE);

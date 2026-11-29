@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -13,6 +14,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.orders.messages.orders_demo.app.auth.api.AuthenticatedUser;
+import com.orders.messages.orders_demo.app.auth.internal.security.CustomerAccessPolicy;
+import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentFailedRequest;
@@ -25,9 +29,14 @@ import jakarta.validation.Valid;
 public class PaymentAttemptController {
 
     private final PaymentAttemptService paymentAttemptService;
+    private final OrderInternalApi orderInternalApi;
+    private final CustomerAccessPolicy customerAccessPolicy;
 
-    public PaymentAttemptController(PaymentAttemptService paymentAttemptService) {
+    public PaymentAttemptController(PaymentAttemptService paymentAttemptService, OrderInternalApi orderInternalApi,
+            CustomerAccessPolicy customerAccessPolicy) {
         this.paymentAttemptService = paymentAttemptService;
+        this.orderInternalApi = orderInternalApi;
+        this.customerAccessPolicy = customerAccessPolicy;
     }
 
     /*
@@ -39,20 +48,38 @@ public class PaymentAttemptController {
      */
 
     @GetMapping
-    public ResponseEntity<List<PaymentAttemptResponse>> getAllPayments(@PathVariable UUID orderId) {
+    public ResponseEntity<List<PaymentAttemptResponse>> getAllPayments(
+            @PathVariable UUID orderId,
+            @AuthenticationPrincipal AuthenticatedUser authenticatedUser) {
+
+        var orderResponse = orderInternalApi.getOrderById(orderId);
+
+        customerAccessPolicy.requireOwnerOrAdmin(authenticatedUser, orderResponse.customerId());
+
         return ResponseEntity.ok(paymentAttemptService.getAllPayments(orderId));
     }
 
     @GetMapping("/{paymentId}")
     public ResponseEntity<PaymentAttemptResponse> getPayment(@PathVariable UUID orderId,
-            @PathVariable UUID paymentId) {
+            @PathVariable UUID paymentId,
+            @AuthenticationPrincipal AuthenticatedUser authenticatedUser) {
+
+        var orderResponse = orderInternalApi.getOrderById(orderId);
+
+        customerAccessPolicy.requireOwnerOrAdmin(authenticatedUser, orderResponse.customerId());
+
         return ResponseEntity.ok(paymentAttemptService.getPaymentAttempt(orderId, paymentId));
     }
 
     @PostMapping
     public ResponseEntity<PaymentAttemptResponse> createPayment(
             @PathVariable UUID orderId,
-            @Valid @RequestBody CreatePaymentAttemptRequest paymentRequest) {
+            @Valid @RequestBody CreatePaymentAttemptRequest paymentRequest,
+            @AuthenticationPrincipal AuthenticatedUser authenticatedUser) {
+        var orderResponse = orderInternalApi.getOrderById(orderId);
+
+        customerAccessPolicy.requireOwner(authenticatedUser, orderResponse.customerId());
+
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(paymentAttemptService.createPaymentAttempt(orderId, paymentRequest));
     }
@@ -92,12 +119,15 @@ public class PaymentAttemptController {
                         paymentFailedRequest.errorMessage()));
     }
 
-    // TODO: Replace manual state transition with payment gateway webhook or
-    // internal payment orchestration. Clients should not invoke this endpoint.
     @PatchMapping("/{paymentId}/cancel")
     public ResponseEntity<PaymentAttemptResponse> markPaymentAsCancelled(
             @PathVariable UUID orderId,
-            @PathVariable UUID paymentId) {
+            @PathVariable UUID paymentId,
+            @AuthenticationPrincipal AuthenticatedUser authenticatedUser) {
+        var orderResponse = orderInternalApi.getOrderById(orderId);
+
+        customerAccessPolicy.requireOwnerOrAdmin(authenticatedUser, orderResponse.customerId());
+
         return ResponseEntity.ok(paymentAttemptService.markAsCancelled(orderId, paymentId));
     }
 

@@ -151,7 +151,7 @@ class AuthServiceTest {
                 .build());
         when(passwordEncoder.matches(PASSWORD, "encoded-password-hash")).thenReturn(true);
         var expectedLoginResponse = new LoginResponse(
-                ACCOUNT_ID,
+                CUSTOMER_ID,
                 EMAIL,
                 UserRole.CUSTOMER,
                 "access_token",

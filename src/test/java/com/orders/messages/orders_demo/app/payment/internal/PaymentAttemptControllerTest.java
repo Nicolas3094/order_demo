@@ -2,6 +2,8 @@ package com.orders.messages.orders_demo.app.payment.internal;
 
 import jakarta.persistence.OptimisticLockException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import java.sql.SQLException;
 import org.hibernate.exception.ConstraintViolationException;
@@ -14,10 +16,22 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
+import org.springframework.context.annotation.Import;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import com.orders.messages.orders_demo.app.auth.api.AuthenticatedUser;
+import com.orders.messages.orders_demo.app.auth.internal.AccessTokenService;
+import com.orders.messages.orders_demo.app.auth.internal.UserRole;
+import com.orders.messages.orders_demo.app.auth.internal.security.SecurityConfiguration;
+import com.orders.messages.orders_demo.app.auth.internal.security.CustomerAccessPolicy;
+import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
+import com.orders.messages.orders_demo.app.order.api.OrderResponse;
+import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
+
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -36,6 +50,7 @@ import com.orders.messages.orders_demo.app.payment.api.PaymentSucceededRequest;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 
 @WebMvcTest(PaymentAttemptController.class)
+@Import({ SecurityConfiguration.class, AdminHttpTestConfiguration.class, CustomerAccessPolicy.class })
 public class PaymentAttemptControllerTest {
     @Autowired
     private MockMvc mvc;
@@ -43,10 +58,17 @@ public class PaymentAttemptControllerTest {
     private ObjectMapper objectMapper;
 
     @MockitoBean
+    private AccessTokenService accessTokenService;
+
+    @MockitoBean
     private PaymentAttemptService paymentAttemptService;
+
+    @MockitoBean
+    private OrderInternalApi orderInternalApi;
 
     private UUID orderId;
     private UUID paymentId;
+    private UUID customerId;
 
     private static final String DEFAULT_IDEMPOTENCY_KEY = "idempotency_key";
     private static final String DEFAULT_PROVIDER_REF = "provider_ref";
@@ -55,10 +77,14 @@ public class PaymentAttemptControllerTest {
     public void setup() {
         orderId = UUID.randomUUID();
         paymentId = UUID.randomUUID();
+        customerId = UUID.randomUUID();
+        lenient().when(orderInternalApi.getOrderById(orderId)).thenReturn(
+                OrderResponse.builder().setId(orderId).customerId(UUID.randomUUID()).build());
     }
 
     @Test
-    void markAsSucceeded_WhenProviderReferenceConstraintIsViolated_ShouldReturn409WithBusinessMessage() throws Exception {
+    void markAsSucceeded_WhenProviderReferenceConstraintIsViolated_ShouldReturn409WithBusinessMessage()
+            throws Exception {
         var referenceConflict = createConstraintViolation("uk_provider_provider_ref");
 
         assertPaymentSuccessError(referenceConflict, HttpStatus.CONFLICT,
@@ -66,7 +92,8 @@ public class PaymentAttemptControllerTest {
     }
 
     @Test
-    void markAsSucceeded_WhenProviderReferenceConflictHasNestedCause_ShouldReturn409WithBusinessMessage() throws Exception {
+    void markAsSucceeded_WhenProviderReferenceConflictHasNestedCause_ShouldReturn409WithBusinessMessage()
+            throws Exception {
         var constraintViolation = createConstraintViolation("uk_provider_provider_ref");
         var nestedReferenceConflict = new DataIntegrityViolationException("Internal SQL details.",
                 new IllegalStateException("Transaction failed.", constraintViolation));
@@ -110,7 +137,8 @@ public class PaymentAttemptControllerTest {
 
     private void assertPaymentSuccessError(DataIntegrityViolationException databaseFailure, HttpStatus expectedStatus,
             String expectedMessage) throws Exception {
-        when(paymentAttemptService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF)).thenThrow(databaseFailure);
+        when(paymentAttemptService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF))
+                .thenThrow(databaseFailure);
         String paymentSuccessPath = "/api/v1/orders/" + orderId + "/payments/" + paymentId + "/succeeded";
 
         mvc.perform(patch(paymentSuccessPath)
@@ -222,9 +250,24 @@ public class PaymentAttemptControllerTest {
                 PaymentProvider.NONE, DEFAULT_IDEMPOTENCY_KEY);
         PaymentAttemptResponse paymentAttempt = createPaymentAttempt(paymentId, orderId);
         when(paymentAttemptService.createPaymentAttempt(orderId, request)).thenReturn(paymentAttempt);
+        when(orderInternalApi.getOrderById(orderId)).thenReturn(
+                OrderResponse.builder()
+                        .setId(orderId)
+                        .customerId(customerId)
+                        .build());
+        var authenticatedOwner = new AuthenticatedUser(
+                UUID.randomUUID(),
+                customerId,
+                "owner@example.com",
+                UserRole.CUSTOMER);
+        var ownerAuthentication = new UsernamePasswordAuthenticationToken(
+                authenticatedOwner,
+                null,
+                List.of(new SimpleGrantedAuthority("ROLE_CUSTOMER")));
 
         mvc.perform(post("/api/v1/orders/{orderId}/payments", orderId)
                 .contentType(MediaType.APPLICATION_JSON)
+                .with(authentication(ownerAuthentication))
                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isCreated())
@@ -241,9 +284,24 @@ public class PaymentAttemptControllerTest {
                 PaymentProvider.NONE, DEFAULT_IDEMPOTENCY_KEY);
         when(paymentAttemptService.createPaymentAttempt(orderId, request))
                 .thenThrow(new PaymentNotFoundException());
+        when(orderInternalApi.getOrderById(orderId)).thenReturn(
+                OrderResponse.builder()
+                        .setId(orderId)
+                        .customerId(customerId)
+                        .build());
+        var authenticatedOwner = new AuthenticatedUser(
+                UUID.randomUUID(),
+                customerId,
+                "owner@example.com",
+                UserRole.CUSTOMER);
+        var ownerAuthentication = new UsernamePasswordAuthenticationToken(
+                authenticatedOwner,
+                null,
+                List.of(new SimpleGrantedAuthority("ROLE_CUSTOMER")));
 
         mvc.perform(post("/api/v1/orders/{orderId}/payments", orderId)
                 .contentType(MediaType.APPLICATION_JSON)
+                .with(authentication(ownerAuthentication))
                 .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isNotFound())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))

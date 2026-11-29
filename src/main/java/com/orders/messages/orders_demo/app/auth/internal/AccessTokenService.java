@@ -50,7 +50,7 @@ public class AccessTokenService {
                 .build());
 
         return new LoginResponse(
-                userAccountEntity.getId(),
+                userAccountEntity.getCustomerId(),
                 userAccountEntity.getEmail(),
                 userAccountEntity.getRole(),
                 rawToken,

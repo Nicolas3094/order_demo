@@ -38,7 +38,7 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 @AutoConfigureMockMvc
 class SecurityConfigurationIntegrationTest extends PostgresContainer {
     private static final String PASSWORD = "UnaClaveSegura123!";
-    private static final String ORDERS_PATH = "/api/v1/orders";
+    private static final String PRODUCTS_PATH = "/api/v1/products";
 
     private final List<UUID> accountIds = new ArrayList<>();
     private final List<UUID> customerIds = new ArrayList<>();
@@ -87,7 +87,9 @@ class SecurityConfigurationIntegrationTest extends PostgresContainer {
 
         var loginResponse = loginThroughHttp(registeredAccount.email());
 
-        assertThat(loginResponse.accountId()).isEqualTo(registeredAccount.id());
+        UUID registeredCustomerId = transactionTemplate.execute(transactionStatus ->
+                userAccountRepository.findById(registeredAccount.id()).orElseThrow().getCustomerId());
+        assertThat(loginResponse.customerId()).isEqualTo(registeredCustomerId);
         assertThat(loginResponse.accessToken()).isNotBlank();
         assertThat(loginResponse.tokenType()).isEqualTo("Bearer");
     }
@@ -98,20 +100,20 @@ class SecurityConfigurationIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldRejectProtectedRequestWithoutTokenWith401() throws Exception {
-        mockMvc.perform(get(ORDERS_PATH))
+        mockMvc.perform(get(PRODUCTS_PATH))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
     void shouldRejectProtectedRequestWithUnsupportedAuthenticationSchemeWith401() throws Exception {
-        mockMvc.perform(get(ORDERS_PATH)
+        mockMvc.perform(get(PRODUCTS_PATH)
                 .header(HttpHeaders.AUTHORIZATION, "Basic credentials"))
                 .andExpect(status().isUnauthorized());
     }
 
     @Test
     void shouldRejectProtectedRequestWithUnknownBearerTokenWith401() throws Exception {
-        mockMvc.perform(get(ORDERS_PATH)
+        mockMvc.perform(get(PRODUCTS_PATH)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer unknown-access-token"))
                 .andExpect(status().isUnauthorized());
     }
@@ -123,7 +125,7 @@ class SecurityConfigurationIntegrationTest extends PostgresContainer {
         String expiredTokenHash = calculateSha256Hash(expiredRawToken);
         UUID expiredTokenId = persistExpiredToken(registeredAccount.id(), expiredTokenHash);
 
-        mockMvc.perform(get(ORDERS_PATH)
+        mockMvc.perform(get(PRODUCTS_PATH)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredRawToken))
                 .andExpect(status().isUnauthorized());
 
@@ -139,7 +141,7 @@ class SecurityConfigurationIntegrationTest extends PostgresContainer {
         var registeredAccount = registerAccountThroughHttp();
         var loginResponse = loginThroughHttp(registeredAccount.email());
 
-        var protectedRequestResult = mockMvc.perform(get(ORDERS_PATH)
+        var protectedRequestResult = mockMvc.perform(get(PRODUCTS_PATH)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken()))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
@@ -155,11 +157,11 @@ class SecurityConfigurationIntegrationTest extends PostgresContainer {
         var registeredAccount = registerAccountThroughHttp();
         var loginResponse = loginThroughHttp(registeredAccount.email());
 
-        mockMvc.perform(get(ORDERS_PATH)
+        mockMvc.perform(get(PRODUCTS_PATH)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken()))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(get(ORDERS_PATH))
+        mockMvc.perform(get(PRODUCTS_PATH))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -190,6 +192,8 @@ class SecurityConfigurationIntegrationTest extends PostgresContainer {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(loginRequest)))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customerId").isNotEmpty())
+                .andExpect(jsonPath("$.accountId").doesNotExist())
                 .andReturn();
         assertThat(loginResult.getRequest().getSession(false)).isNull();
         return objectMapper.readValue(loginResult.getResponse().getContentAsString(), LoginResponse.class);

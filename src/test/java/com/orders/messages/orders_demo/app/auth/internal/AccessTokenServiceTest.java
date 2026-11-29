@@ -66,7 +66,7 @@ class AccessTokenServiceTest {
 
         var loginResponse = accessTokenService.generateLoginToken(userAccount);
 
-        assertThat(loginResponse.accountId()).isEqualTo(userAccount.getId());
+        assertThat(loginResponse.customerId()).isEqualTo(userAccount.getCustomerId());
         assertThat(loginResponse.email()).isEqualTo(userAccount.getEmail());
         assertThat(loginResponse.role()).isEqualTo(userAccount.getRole());
         assertThat(loginResponse.tokenType()).isEqualTo("Bearer");

@@ -12,11 +12,19 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
+import org.springframework.context.annotation.Import;
+
+import com.orders.messages.orders_demo.app.auth.internal.AccessTokenService;
+import com.orders.messages.orders_demo.app.auth.internal.security.SecurityConfiguration;
+import com.orders.messages.orders_demo.app.auth.internal.security.CustomerAccessPolicy;
+import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
+
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -38,11 +46,15 @@ import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderAlread
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
 
 @WebMvcTest(OrderController.class)
+@Import({SecurityConfiguration.class, AdminHttpTestConfiguration.class, CustomerAccessPolicy.class})
 public class OrderControllerTest {
     @Autowired
     private MockMvc mvc;
     @Autowired
     private ObjectMapper objectMapper;
+
+    @MockitoBean
+    private AccessTokenService accessTokenService;
 
     @MockitoBean
     private OrderService orderService;
@@ -56,6 +68,8 @@ public class OrderControllerTest {
     public void setup() {
         customerId = UUID.randomUUID();
         orderId = UUID.randomUUID();
+        lenient().when(orderService.getOrder(orderId))
+                .thenReturn(createPendingOrder(customerId));
     }
 
     @Test

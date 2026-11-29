@@ -166,10 +166,13 @@ public class AuthControllerIntegrationTest extends PostgresContainer {
     void shouldReturnOKWithValidCredentials() throws Exception {
         var loginRequest = new LoginRequest(email, PASSWORD);
         UUID registeredUserId = persistUser();
+        UUID registeredCustomerId = transactionTemplate.execute(transactionStatus ->
+                userAccountRepository.findById(registeredUserId).orElseThrow().getCustomerId());
 
         performLogIn(loginRequest)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath(".accountId").value(registeredUserId.toString()))
+                .andExpect(jsonPath("$.customerId").value(registeredCustomerId.toString()))
+                .andExpect(jsonPath("$.accountId").doesNotExist())
                 .andExpect(jsonPath(".role").value("CUSTOMER"))
                 .andExpect(jsonPath(".email").value(email))
                 .andExpect(jsonPath(".accessToken").exists())

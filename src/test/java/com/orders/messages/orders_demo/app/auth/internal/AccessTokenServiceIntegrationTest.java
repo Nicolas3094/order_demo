@@ -89,7 +89,7 @@ class AccessTokenServiceIntegrationTest extends PostgresContainer {
             assertThat(accessTokenRepository.findByTokenHash(loginResponse.accessToken())).isEmpty();
         });
         assertThat(loginResponse.tokenType()).isEqualTo("Bearer");
-        assertThat(loginResponse.accountId()).isEqualTo(userAccount.getId());
+        assertThat(loginResponse.customerId()).isEqualTo(userAccount.getCustomerId());
     }
 
     @Test
@@ -158,8 +158,8 @@ class AccessTokenServiceIntegrationTest extends PostgresContainer {
             assertThat(firstAccessToken.getExpiresAt()).isEqualTo(firstLoginResponse.expiresAt());
             assertThat(secondAccessToken.getExpiresAt()).isEqualTo(secondLoginResponse.expiresAt());
         });
-        assertThat(firstLoginResponse.accountId()).isEqualTo(firstUserAccount.getId());
-        assertThat(secondLoginResponse.accountId()).isEqualTo(secondUserAccount.getId());
+        assertThat(firstLoginResponse.customerId()).isEqualTo(firstUserAccount.getCustomerId());
+        assertThat(secondLoginResponse.customerId()).isEqualTo(secondUserAccount.getCustomerId());
     }
 
     @Test

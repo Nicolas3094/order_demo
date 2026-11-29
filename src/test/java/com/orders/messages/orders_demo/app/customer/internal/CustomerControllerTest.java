@@ -12,6 +12,12 @@ import static org.mockito.Mockito.when;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
+import org.springframework.context.annotation.Import;
+
+import com.orders.messages.orders_demo.app.auth.internal.AccessTokenService;
+import com.orders.messages.orders_demo.app.auth.internal.security.SecurityConfiguration;
+import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
+
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -29,11 +35,15 @@ import com.orders.messages.orders_demo.app.customer.internal.exceptions.Customer
 import com.orders.messages.orders_demo.app.customer.internal.exceptions.CustomerStateException;
 
 @WebMvcTest(CustomerController.class)
+@Import({SecurityConfiguration.class, AdminHttpTestConfiguration.class})
 public class CustomerControllerTest {
     @Autowired
     private MockMvc mvc;
     @Autowired
     private ObjectMapper objectMapper;
+
+    @MockitoBean
+    private AccessTokenService accessTokenService;
 
     @MockitoBean
     private CustomerService customerService;

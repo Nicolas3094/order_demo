@@ -24,6 +24,51 @@ public class SecurityConfiguration {
                         "/api/v1/auth/register",
                         "/api/v1/auth/login")
                 .permitAll()
+
+                .requestMatchers(
+                        HttpMethod.GET,
+                        "/api/v1/products",
+                        "/api/v1/products/**")
+                .authenticated()
+
+                .requestMatchers("/api/v1/products", "/api/v1/products/**")
+                .hasRole("ADMIN")
+
+                .requestMatchers(HttpMethod.GET, "/api/v1/customers")
+                .hasRole("ADMIN")
+
+                .requestMatchers(
+                        HttpMethod.PATCH,
+                        "/api/v1/customers/*/activate",
+                        "/api/v1/customers/*/block")
+                .hasRole("ADMIN")
+
+                .requestMatchers(HttpMethod.GET, "/api/v1/orders")
+                .hasRole("ADMIN")
+
+                .requestMatchers(
+                        HttpMethod.PATCH,
+                        "/api/v1/orders/*/expire",
+                        "/api/v1/orders/*/refund")
+                .hasRole("ADMIN")
+
+                .requestMatchers(
+                        HttpMethod.PATCH,
+                        "/api/v1/orders/*/items/*/price")
+                .hasRole("ADMIN")
+
+                .requestMatchers(
+                        HttpMethod.PATCH,
+                        "/api/v1/orders/*/payments/*/processing",
+                        "/api/v1/orders/*/payments/*/succeeded",
+                        "/api/v1/orders/*/payments/*/failed")
+                .hasRole("ADMIN")
+
+                .requestMatchers(
+                        HttpMethod.POST,
+                        "/api/v1/customers")
+                .hasRole("ADMIN")
+
                 .anyRequest()
                 .authenticated());
 

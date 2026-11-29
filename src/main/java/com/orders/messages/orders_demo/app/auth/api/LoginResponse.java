@@ -6,7 +6,7 @@ import java.util.UUID;
 import com.orders.messages.orders_demo.app.auth.internal.UserRole;
 
 public record LoginResponse(
-        UUID accountId,
+        UUID customerId,
         String email,
         UserRole role,
         String accessToken,
