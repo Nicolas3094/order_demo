@@ -19,15 +19,20 @@ import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
 
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletRequest;
+
+import com.orders.messages.orders_demo.app.auth.internal.security.AuthAttemptLimiter;
 
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthController {
 
     private final AuthService authService;
+    private final AuthAttemptLimiter authAttemptLimiter;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, AuthAttemptLimiter authAttemptLimiter) {
         this.authService = authService;
+        this.authAttemptLimiter = authAttemptLimiter;
     }
 
     /** Revokes the current Bearer token without affecting other sessions. */
@@ -63,8 +68,10 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<LoginResponse> login(
-            @Valid @RequestBody LoginRequest request) {
-        return ResponseEntity.status(HttpStatus.OK).body(authService.login(request));
+            @Valid @RequestBody LoginRequest loginRequest, HttpServletRequest httpRequest) {
+        var loginResponse = authAttemptLimiter.executeLogin(loginRequest.email(), httpRequest.getRemoteAddr(),
+                () -> authService.login(loginRequest));
+        return ResponseEntity.ok(loginResponse);
     }
 
 }

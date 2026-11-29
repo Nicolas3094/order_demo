@@ -4,6 +4,7 @@ import java.time.Instant;
 
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpHeaders;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import jakarta.persistence.OptimisticLockException;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.EmailAlreadyRegisteredException;
+import com.orders.messages.orders_demo.app.auth.internal.exceptions.AuthRateLimitExceededException;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.EmailNotFoundException;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidCredentialsException;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidPasswordChangeException;
@@ -43,6 +45,16 @@ import jakarta.servlet.http.HttpServletRequest;
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(AuthRateLimitExceededException.class)
+    public ResponseEntity<ErrorResponse> handleAuthRateLimitExceeded(
+            AuthRateLimitExceededException exception, HttpServletRequest request) {
+        var errorResponse = new ErrorResponse(Instant.now(), HttpStatus.TOO_MANY_REQUESTS.value(),
+                HttpStatus.TOO_MANY_REQUESTS.getReasonPhrase(), exception.getMessage(), request.getRequestURI());
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(exception.getRetryAfterSeconds()))
+                .body(errorResponse);
+    }
 
     @ExceptionHandler(InvalidEmailVerificationTokenException.class)
     public ResponseEntity<ErrorResponse> handleInvalidEmailVerificationToken(
