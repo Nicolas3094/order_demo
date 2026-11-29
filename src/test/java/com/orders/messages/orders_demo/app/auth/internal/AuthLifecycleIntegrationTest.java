@@ -91,17 +91,13 @@ class AuthLifecycleIntegrationTest {
         var loginRequest = new LoginRequest(email, PASSWORD);
 
         var registeredAccount = register(registerRequest);
-
         var verificationEmail = awaitVerificationEmail(email);
         String verificationToken = extractVerificationToken(verificationEmail);
-
         var verifiedAccount = verifyEmail(verificationToken, registeredAccount);
-
         var loginResponse = login(loginRequest);
 
         assertThat(loginResponse.customerId()).isNotNull();
         assertThat(loginResponse.expiresAt()).isAfter(verifiedAccount.getCreatedAt());
-
         mockMvc.perform(get("/api/v1/customers/{customerId}", loginResponse.customerId()))
                 .andExpect(status().isUnauthorized());
         getOwnCustomer(loginResponse)
@@ -109,11 +105,9 @@ class AuthLifecycleIntegrationTest {
                 .andExpect(jsonPath("$.id").value(loginResponse.customerId().toString()))
                 .andExpect(jsonPath("$.email").value(email))
                 .andExpect(jsonPath("$.name").value(registerRequest.name()));
-
         mockMvc.perform(post("/api/v1/auth/logout")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken()))
                 .andExpect(status().isNoContent());
-
         getOwnCustomer(loginResponse).andExpect(status().isUnauthorized());
     }
 
