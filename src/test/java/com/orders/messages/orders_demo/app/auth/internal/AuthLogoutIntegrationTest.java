@@ -39,6 +39,7 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerStatus;
 class AuthLogoutIntegrationTest extends PostgresContainer {
     private static final String PASSWORD = "strong-test-password";
     private static final String LOGOUT_PATH = "/api/v1/auth/logout";
+    private static final String LOGOUT_ALL_PATH = "/api/v1/auth/logout-all";
 
     @Autowired
     private MockMvc mockMvc;
@@ -193,6 +194,143 @@ class AuthLogoutIntegrationTest extends PostgresContainer {
 
         assertTokenStillExists(expiredRawToken);
         assertTokenStillExists(loginResponse.accessToken());
+    }
+
+    /*
+     * All sessions
+     */
+
+    @Test
+    void shouldLogOutAllSessionsWith204AndRejectBothTokens() throws Exception {
+        var registeredAccount = registerAccount();
+        var currentLoginResponse = loginThroughHttp(registeredAccount.email());
+        var otherLoginResponse = loginThroughHttp(registeredAccount.email());
+
+        performLogoutAll(currentLoginResponse.accessToken())
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""));
+
+        assertTokenWasDeleted(currentLoginResponse.accessToken());
+        assertTokenWasDeleted(otherLoginResponse.accessToken());
+        assertAccountAndCustomerStillExist(registeredAccount, currentLoginResponse.customerId());
+        mockMvc.perform(get("/api/v1/products")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + currentLoginResponse.accessToken()))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/products")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + otherLoginResponse.accessToken()))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void shouldKeepAnotherAccountsSessionAuthenticatedAfterLogoutAll() throws Exception {
+        var currentAccount = registerAccount();
+        var otherAccount = registerAccount();
+        var currentLoginResponse = loginThroughHttp(currentAccount.email());
+        var otherLoginResponse = loginThroughHttp(otherAccount.email());
+
+        performLogoutAll(currentLoginResponse.accessToken())
+                .andExpect(status().isNoContent());
+
+        assertTokenWasDeleted(currentLoginResponse.accessToken());
+        assertTokenStillExists(otherLoginResponse.accessToken());
+        assertAccountAndCustomerStillExist(otherAccount, otherLoginResponse.customerId());
+        mockMvc.perform(get("/api/v1/products")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + otherLoginResponse.accessToken()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void shouldUseAuthenticatedAccountInsteadOfAccountIdSuppliedInBody() throws Exception {
+        var currentAccount = registerAccount();
+        var otherAccount = registerAccount();
+        var currentLoginResponse = loginThroughHttp(currentAccount.email());
+        var secondCurrentLoginResponse = loginThroughHttp(currentAccount.email());
+        var otherLoginResponse = loginThroughHttp(otherAccount.email());
+        String logoutAllJson = "{\"accountId\":\"" + otherAccount.id() + "\"}";
+
+        mockMvc.perform(post(LOGOUT_ALL_PATH)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + currentLoginResponse.accessToken())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(logoutAllJson))
+                .andExpect(status().isNoContent());
+
+        assertTokenWasDeleted(currentLoginResponse.accessToken());
+        assertTokenWasDeleted(secondCurrentLoginResponse.accessToken());
+        assertTokenStillExists(otherLoginResponse.accessToken());
+    }
+
+    @Test
+    void shouldRejectLogoutAllWithoutTokenAndKeepExistingSession() throws Exception {
+        var registeredAccount = registerAccount();
+        var loginResponse = loginThroughHttp(registeredAccount.email());
+
+        mockMvc.perform(post(LOGOUT_ALL_PATH))
+                .andExpect(status().isUnauthorized());
+
+        assertTokenStillExists(loginResponse.accessToken());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "Bearer unknown-token", "Bearer ", "Basic credentials" })
+    void shouldRejectLogoutAllWithInvalidAuthorizationWithoutRevokingSessions(String authorizationHeader)
+            throws Exception {
+        var registeredAccount = registerAccount();
+        var loginResponse = loginThroughHttp(registeredAccount.email());
+
+        mockMvc.perform(post(LOGOUT_ALL_PATH)
+                .header(HttpHeaders.AUTHORIZATION, authorizationHeader))
+                .andExpect(status().isUnauthorized());
+
+        assertTokenStillExists(loginResponse.accessToken());
+    }
+
+    @Test
+    void shouldRejectLogoutAllWithExpiredTokenWithoutRevokingActiveSession() throws Exception {
+        var registeredAccount = registerAccount();
+        var loginResponse = loginThroughHttp(registeredAccount.email());
+        String expiredRawToken = persistExpiredToken(registeredAccount.id());
+
+        performLogoutAll(expiredRawToken)
+                .andExpect(status().isUnauthorized());
+
+        assertTokenStillExists(expiredRawToken);
+        assertTokenStillExists(loginResponse.accessToken());
+    }
+
+    @Test
+    void shouldRejectRepeatedLogoutAllWithRevokedToken() throws Exception {
+        var registeredAccount = registerAccount();
+        var currentLoginResponse = loginThroughHttp(registeredAccount.email());
+        performLogoutAll(currentLoginResponse.accessToken())
+                .andExpect(status().isNoContent());
+
+        performLogoutAll(currentLoginResponse.accessToken())
+                .andExpect(status().isUnauthorized());
+
+        assertTokenWasDeleted(currentLoginResponse.accessToken());
+        assertAccountAndCustomerStillExist(registeredAccount, currentLoginResponse.customerId());
+    }
+
+    @Test
+    void shouldAllowNewLoginAfterLogoutAllWithoutReactivatingOldToken() throws Exception {
+        var registeredAccount = registerAccount();
+        var oldLoginResponse = loginThroughHttp(registeredAccount.email());
+        performLogoutAll(oldLoginResponse.accessToken())
+                .andExpect(status().isNoContent());
+
+        var newLoginResponse = loginThroughHttp(registeredAccount.email());
+
+        assertThat(newLoginResponse.accessToken()).isNotEqualTo(oldLoginResponse.accessToken());
+        assertTokenWasDeleted(oldLoginResponse.accessToken());
+        assertTokenStillExists(newLoginResponse.accessToken());
+        mockMvc.perform(get("/api/v1/products")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + newLoginResponse.accessToken()))
+                .andExpect(status().isOk());
+    }
+
+    private ResultActions performLogoutAll(String rawToken) throws Exception {
+        return mockMvc.perform(post(LOGOUT_ALL_PATH)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + rawToken));
     }
 
     private UserAccountResponse registerAccount() {

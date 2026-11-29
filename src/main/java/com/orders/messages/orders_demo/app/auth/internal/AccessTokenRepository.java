@@ -14,4 +14,8 @@ public interface AccessTokenRepository extends JpaRepository<AccessTokenEntity, 
     @Modifying
     @Query("delete from AccessTokenEntity accessToken where accessToken.tokenHash = :tokenHash")
     void deleteByTokenHash(@Param("tokenHash") String tokenHash);
+
+    @Modifying
+    @Query("delete from AccessTokenEntity accessToken where accessToken.account.id = :accountId")
+    void deleteAllByAccountId(@Param("accountId") UUID accountId);
 }

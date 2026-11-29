@@ -322,6 +322,40 @@ class AccessTokenServiceTest {
         verifyNoInteractions(customerInternalApi);
     }
 
+    /*
+     * REVOKE ALL TOKENS
+     */
+
+    @Test
+    void revokeAllTokens_WhenAccountIsProvided_ShouldDeleteOnlyItsTokens() {
+        UUID accountId = UUID.randomUUID();
+
+        accessTokenService.revokeAllTokens(accountId);
+
+        verify(accessTokenRepository).deleteAllByAccountId(accountId);
+        verifyNoInteractions(customerInternalApi);
+    }
+
+    @Test
+    void revokeAllTokens_WhenAccountIdIsNull_ShouldRejectWithoutConsultingRepository() {
+        assertThatThrownBy(() -> accessTokenService.revokeAllTokens(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("Account ID must not be null.");
+
+        verifyNoInteractions(accessTokenRepository, customerInternalApi);
+    }
+
+    @Test
+    void revokeAllTokens_WhenDeletionFails_ShouldPropagateOriginalFailure() {
+        UUID accountId = UUID.randomUUID();
+        var tokenDeletionFailure = new DataAccessResourceFailureException("Token database is unavailable.");
+        doThrow(tokenDeletionFailure).when(accessTokenRepository).deleteAllByAccountId(accountId);
+
+        assertThatThrownBy(() -> accessTokenService.revokeAllTokens(accountId)).isSameAs(tokenDeletionFailure);
+
+        verifyNoInteractions(customerInternalApi);
+    }
+
     private AccessTokenEntity createAccessToken(UserAccountEntity userAccount, Instant expirationTime) {
         return AccessTokenEntity.builder().account(userAccount).tokenHash(tokenHash).expiresAt(expirationTime).build();
     }

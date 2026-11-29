@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Objects;
+import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -102,6 +103,13 @@ public class AccessTokenService {
 
         String tokenHash = hashToken(rawToken);
         accessTokenRepository.deleteByTokenHash(tokenHash);
+    }
+
+    /** Revokes all tokens of the account without affecting other accounts. */
+    @Transactional
+    public void revokeAllTokens(UUID accountId) {
+        Objects.requireNonNull(accountId, "Account ID must not be null.");
+        accessTokenRepository.deleteAllByAccountId(accountId);
     }
 
     private String generateToken() {

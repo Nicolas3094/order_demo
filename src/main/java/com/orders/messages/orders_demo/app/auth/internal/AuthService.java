@@ -40,6 +40,11 @@ public class AuthService {
         accessTokenService.revokeToken(rawToken);
     }
 
+    /** Ends every session belonging to the authenticated account. */
+    public void logoutAll(UUID accountId) {
+        accessTokenService.revokeAllTokens(accountId);
+    }
+
     @Transactional
     public UserAccountResponse register(RegisterRequest registerRequest) {
 

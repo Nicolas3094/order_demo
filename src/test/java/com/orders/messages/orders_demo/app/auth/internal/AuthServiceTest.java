@@ -299,6 +299,24 @@ class AuthServiceTest {
         verifyNoInteractions(userAccountRepository, customerInternalApi, passwordEncoder);
     }
 
+    @Test
+    void logoutAll_WhenAccountIsProvided_ShouldRevokeItsTokensWithoutChangingAccountOrCustomer() {
+        authService.logoutAll(ACCOUNT_ID);
+
+        verify(accessTokenService).revokeAllTokens(ACCOUNT_ID);
+        verifyNoInteractions(userAccountRepository, customerInternalApi, passwordEncoder);
+    }
+
+    @Test
+    void logoutAll_WhenRevocationFails_ShouldPropagateOriginalFailure() {
+        var tokenDeletionFailure = new DataAccessResourceFailureException("Token database is unavailable.");
+        doThrow(tokenDeletionFailure).when(accessTokenService).revokeAllTokens(ACCOUNT_ID);
+
+        assertThatThrownBy(() -> authService.logoutAll(ACCOUNT_ID)).isSameAs(tokenDeletionFailure);
+
+        verifyNoInteractions(userAccountRepository, customerInternalApi, passwordEncoder);
+    }
+
     private RegisterRequest createRegisterRequest() {
         return new RegisterRequest(EMAIL, PASSWORD, NAME);
     }

@@ -434,6 +434,115 @@ class AccessTokenServiceIntegrationTest extends PostgresContainer {
                 .isEqualTo(userAccount.getId());
     }
 
+    /*
+     * REVOKE ALL TOKENS
+     */
+
+    @Test
+    void shouldRevokeEveryTokenOfAccountWithoutDeletingAccountOrCustomer() {
+        var userAccount = persistAccount();
+        var firstLoginResponse = accessTokenService.generateLoginToken(userAccount);
+        var secondLoginResponse = accessTokenService.generateLoginToken(userAccount);
+        var firstAccessToken = readAndTrackToken(firstLoginResponse.accessToken());
+        var secondAccessToken = readAndTrackToken(secondLoginResponse.accessToken());
+
+        accessTokenService.revokeAllTokens(userAccount.getId());
+
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            assertThat(accessTokenRepository.findById(firstAccessToken.getId())).isEmpty();
+            assertThat(accessTokenRepository.findById(secondAccessToken.getId())).isEmpty();
+            assertThat(userAccountRepository.findById(userAccount.getId())).isPresent();
+            assertThat(customerRepository.findById(userAccount.getCustomerId())).isPresent();
+        });
+        assertThatThrownBy(() -> accessTokenService.authenticate(firstLoginResponse.accessToken()))
+                .isInstanceOf(InvalidAccessTokenException.class);
+        assertThatThrownBy(() -> accessTokenService.authenticate(secondLoginResponse.accessToken()))
+                .isInstanceOf(InvalidAccessTokenException.class);
+    }
+
+    @Test
+    void shouldKeepAnotherAccountsTokenUnchangedWhenRevokingAllTokens() {
+        var currentAccount = persistAccount();
+        var otherAccount = persistAccount();
+        var currentLoginResponse = accessTokenService.generateLoginToken(currentAccount);
+        var otherLoginResponse = accessTokenService.generateLoginToken(otherAccount);
+        var currentAccessToken = readAndTrackToken(currentLoginResponse.accessToken());
+        var otherAccessToken = readAndTrackToken(otherLoginResponse.accessToken());
+
+        accessTokenService.revokeAllTokens(currentAccount.getId());
+
+        assertThat(accessTokenRepository.findById(currentAccessToken.getId())).isEmpty();
+        assertTokenDidNotChange(otherAccessToken, otherAccount.getId());
+        assertThat(accessTokenService.authenticate(otherLoginResponse.accessToken()).accountId())
+                .isEqualTo(otherAccount.getId());
+    }
+
+    @Test
+    void shouldRevokeExpiredTokensAsWellAsActiveTokensOfAccount() {
+        var userAccount = persistAccount();
+        var expiredLoginResponse = accessTokenService.generateLoginToken(userAccount);
+        var expiredAccessToken = readAndTrackToken(expiredLoginResponse.accessToken());
+        when(clock.instant()).thenReturn(FIXED_TIME.plus(Duration.ofHours(1)));
+        var activeLoginResponse = accessTokenService.generateLoginToken(userAccount);
+        var activeAccessToken = readAndTrackToken(activeLoginResponse.accessToken());
+
+        accessTokenService.revokeAllTokens(userAccount.getId());
+
+        assertThat(accessTokenRepository.findById(expiredAccessToken.getId())).isEmpty();
+        assertThat(accessTokenRepository.findById(activeAccessToken.getId())).isEmpty();
+    }
+
+    @Test
+    void shouldAllowRevokingAllTokensAgainWithoutAffectingOtherAccounts() {
+        var currentAccount = persistAccount();
+        var otherAccount = persistAccount();
+        var currentLoginResponse = accessTokenService.generateLoginToken(currentAccount);
+        var otherLoginResponse = accessTokenService.generateLoginToken(otherAccount);
+        readAndTrackToken(currentLoginResponse.accessToken());
+        var otherAccessToken = readAndTrackToken(otherLoginResponse.accessToken());
+
+        accessTokenService.revokeAllTokens(currentAccount.getId());
+        accessTokenService.revokeAllTokens(currentAccount.getId());
+
+        assertTokenDidNotChange(otherAccessToken, otherAccount.getId());
+        assertThat(accessTokenService.authenticate(otherLoginResponse.accessToken()).accountId())
+                .isEqualTo(otherAccount.getId());
+    }
+
+    @Test
+    void shouldIgnoreUnknownAccountWithoutChangingExistingTokens() {
+        var userAccount = persistAccount();
+        var loginResponse = accessTokenService.generateLoginToken(userAccount);
+        var initialAccessToken = readAndTrackToken(loginResponse.accessToken());
+
+        accessTokenService.revokeAllTokens(UUID.randomUUID());
+
+        assertTokenDidNotChange(initialAccessToken, userAccount.getId());
+    }
+
+    @Test
+    void shouldRestoreEveryTokenWhenRevokeAllCallerTransactionRollsBack() {
+        var userAccount = persistAccount();
+        var firstLoginResponse = accessTokenService.generateLoginToken(userAccount);
+        var secondLoginResponse = accessTokenService.generateLoginToken(userAccount);
+        var firstAccessToken = readAndTrackToken(firstLoginResponse.accessToken());
+        var secondAccessToken = readAndTrackToken(secondLoginResponse.accessToken());
+
+        assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(transactionStatus -> {
+            accessTokenService.revokeAllTokens(userAccount.getId());
+            assertThat(accessTokenRepository.findByTokenHash(firstAccessToken.getTokenHash())).isEmpty();
+            assertThat(accessTokenRepository.findByTokenHash(secondAccessToken.getTokenHash())).isEmpty();
+            throw new IllegalStateException("Caller transaction failed.");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("Caller transaction failed.");
+
+        assertTokenDidNotChange(firstAccessToken, userAccount.getId());
+        assertTokenDidNotChange(secondAccessToken, userAccount.getId());
+        assertThat(accessTokenService.authenticate(firstLoginResponse.accessToken()).accountId())
+                .isEqualTo(userAccount.getId());
+        assertThat(accessTokenService.authenticate(secondLoginResponse.accessToken()).accountId())
+                .isEqualTo(userAccount.getId());
+    }
+
     private AccessTokenEntity readAndTrackToken(String rawToken) {
         String tokenHash = calculateSha256Hash(rawToken);
         return transactionTemplate.execute(status -> {
