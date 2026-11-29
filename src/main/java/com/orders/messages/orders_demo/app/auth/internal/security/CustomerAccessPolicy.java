@@ -10,6 +10,12 @@ import com.orders.messages.orders_demo.app.auth.internal.UserRole;
 
 @Component
 public class CustomerAccessPolicy {
+    public void requireVerifiedEmail(AuthenticatedUser authenticatedUser) {
+        if (!authenticatedUser.emailVerified()) {
+            throw new AccessDeniedException("Verify your email before creating orders or starting payments.");
+        }
+    }
+
     public void requireOwnerOrAdmin(AuthenticatedUser authenticatedUser, UUID customerId) {
         if (authenticatedUser.role().equals(UserRole.ADMIN) || authenticatedUser.customerId().equals(customerId)) {
             return;

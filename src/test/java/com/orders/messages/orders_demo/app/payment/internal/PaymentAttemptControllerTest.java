@@ -259,7 +259,7 @@ public class PaymentAttemptControllerTest {
                 UUID.randomUUID(),
                 customerId,
                 "owner@example.com",
-                UserRole.CUSTOMER);
+                UserRole.CUSTOMER, true);
         var ownerAuthentication = new UsernamePasswordAuthenticationToken(
                 authenticatedOwner,
                 null,
@@ -293,7 +293,7 @@ public class PaymentAttemptControllerTest {
                 UUID.randomUUID(),
                 customerId,
                 "owner@example.com",
-                UserRole.CUSTOMER);
+                UserRole.CUSTOMER, true);
         var ownerAuthentication = new UsernamePasswordAuthenticationToken(
                 authenticatedOwner,
                 null,

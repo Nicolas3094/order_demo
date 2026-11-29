@@ -209,6 +209,26 @@ class UserAccountEntityTest {
         assertThat(userAccount.getPasswordHash()).isEqualTo(PASSWORD_HASH);
     }
 
+    @Test
+    void build_WhenEmailIsNotConfirmed_ShouldDefaultToUnverified() {
+        var account = createValidUserAccountBuilder().build();
+
+        assertThat(account.isEmailVerified()).isFalse();
+    }
+
+    @Test
+    void verifyEmail_ShouldConfirmEmailWithoutChangingAccountCredentials() {
+        var account = createValidUserAccountBuilder().build();
+
+        account.verifyEmail();
+        account.verifyEmail();
+
+        assertThat(account.isEmailVerified()).isTrue();
+        assertThat(account.getEmail()).isEqualTo(EMAIL);
+        assertThat(account.getPasswordHash()).isEqualTo(PASSWORD_HASH);
+        assertThat(account.getCustomerId()).isEqualTo(CUSTOMER_ID);
+    }
+
     private UserAccountEntity.Builder createValidUserAccountBuilder() {
         return UserAccountEntity.builder().customerId(CUSTOMER_ID).email(EMAIL).passwordHash(PASSWORD_HASH);
     }

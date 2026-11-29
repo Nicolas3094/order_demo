@@ -254,7 +254,7 @@ class AdministratorAccessIntegrationTest extends PostgresContainer {
             customerIds.add(persistedCustomer.getId());
             var persistedAccount = userAccountRepository.saveAndFlush(UserAccountEntity.builder()
                     .customerId(persistedCustomer.getId()).email(accountEmail)
-                    .passwordHash("unused-password-hash").role(userRole).build());
+                    .passwordHash("unused-password-hash").emailVerified(true).role(userRole).build());
             accountIds.add(persistedAccount.getId());
             return persistedAccount;
         });

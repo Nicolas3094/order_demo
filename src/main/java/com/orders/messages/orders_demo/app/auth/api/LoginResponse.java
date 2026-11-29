@@ -11,5 +11,6 @@ public record LoginResponse(
         UserRole role,
         String accessToken,
         String tokenType,
-        Instant expiresAt) {
+        Instant expiresAt,
+        boolean emailVerified) {
 }

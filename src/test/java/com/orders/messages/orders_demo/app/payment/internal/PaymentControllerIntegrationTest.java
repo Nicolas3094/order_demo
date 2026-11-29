@@ -488,6 +488,7 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
                     .customerId(customerId)
                     .email(email)
                     .passwordHash(PASSWORD)
+                    .emailVerified(true)
                     .build());
 
             accountIds.add(persistAccount.getId());
@@ -605,7 +606,7 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
                 accountEntity.getId(),
                 accountEntity.getCustomerId(),
                 email,
-                UserRole.CUSTOMER);
+                UserRole.CUSTOMER, true);
         var ownerAuthentication = new UsernamePasswordAuthenticationToken(
                 authenticatedOwner,
                 null,

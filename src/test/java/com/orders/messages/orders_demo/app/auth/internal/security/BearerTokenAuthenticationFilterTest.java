@@ -86,7 +86,7 @@ class BearerTokenAuthenticationFilterTest {
     @EnumSource(UserRole.class)
     void doFilter_WhenTokenIsValid_ShouldRegisterIdentityAndRoleBeforeContinuing(UserRole userRole) throws Exception {
         var authenticatedUser = new AuthenticatedUser(
-                UUID.randomUUID(), UUID.randomUUID(), "account@example.com", userRole);
+                UUID.randomUUID(), UUID.randomUUID(), "account@example.com", userRole, true);
         httpRequest.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + RAW_TOKEN);
         when(accessTokenService.authenticate(RAW_TOKEN)).thenReturn(authenticatedUser);
         doAnswer(invocation -> {
@@ -146,7 +146,7 @@ class BearerTokenAuthenticationFilterTest {
     @Test
     void doFilter_WhenDownstreamThrowsInvalidAccessToken_ShouldNotHandleItAsAuthenticationFailure() throws Exception {
         var authenticatedUser = new AuthenticatedUser(
-                UUID.randomUUID(), UUID.randomUUID(), "account@example.com", UserRole.CUSTOMER);
+                UUID.randomUUID(), UUID.randomUUID(), "account@example.com", UserRole.CUSTOMER, true);
         var downstreamFailure = new InvalidAccessTokenException();
         httpRequest.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + RAW_TOKEN);
         when(accessTokenService.authenticate(RAW_TOKEN)).thenReturn(authenticatedUser);

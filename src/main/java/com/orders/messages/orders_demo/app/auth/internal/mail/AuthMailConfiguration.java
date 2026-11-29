@@ -6,6 +6,6 @@ import org.springframework.scheduling.annotation.EnableAsync;
 
 @Configuration(proxyBeanMethods = false)
 @EnableAsync
-@PropertySource("classpath:password-reset.properties")
-public class PasswordResetMailConfiguration {
+@PropertySource({"classpath:password-reset.properties", "classpath:email-verification.properties"})
+public class AuthMailConfiguration {
 }

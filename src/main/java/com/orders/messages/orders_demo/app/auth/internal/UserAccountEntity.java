@@ -38,6 +38,9 @@ public class UserAccountEntity {
     @Column(nullable = false)
     private UserRole role;
 
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean emailVerified;
+
     @CreationTimestamp
     private Instant createdAt;
 
@@ -47,6 +50,7 @@ public class UserAccountEntity {
         private String email;
         private String passwordHash;
         private UserRole role = UserRole.CUSTOMER;
+        private boolean emailVerified;
 
         public UserAccountEntity build() {
             if (customerId == null) {
@@ -88,6 +92,11 @@ public class UserAccountEntity {
             return this;
         }
 
+        public Builder emailVerified(boolean emailVerified) {
+            this.emailVerified = emailVerified;
+            return this;
+        }
+
         public Builder role(UserRole role) {
             this.role = Objects.requireNonNull(role);
             return this;
@@ -124,6 +133,15 @@ public class UserAccountEntity {
         return role;
     }
 
+    public boolean isEmailVerified() {
+        return emailVerified;
+    }
+
+    /** Confirms ownership of the account email without changing credentials. */
+    public void verifyEmail() {
+        this.emailVerified = true;
+    }
+
     public Instant getCreatedAt() {
         return createdAt;
     }
@@ -138,6 +156,7 @@ public class UserAccountEntity {
         this.email = b.email;
         this.passwordHash = b.passwordHash;
         this.role = b.role;
+        this.emailVerified = b.emailVerified;
     }
 
     protected UserAccountEntity() {

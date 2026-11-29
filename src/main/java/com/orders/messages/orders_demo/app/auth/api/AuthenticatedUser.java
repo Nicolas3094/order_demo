@@ -8,5 +8,6 @@ public record AuthenticatedUser(
         UUID accountId,
         UUID customerId,
         String email,
-        UserRole role) {
+        UserRole role,
+        boolean emailVerified) {
 }

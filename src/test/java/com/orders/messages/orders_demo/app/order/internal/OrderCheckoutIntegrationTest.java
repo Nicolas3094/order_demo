@@ -121,6 +121,10 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
         var responseAccount = register(request);
         ownerAccount = userAccountRepository.findById(responseAccount.id()).orElseThrow();
         customerIds.add(ownerAccount.getCustomerId());
+        // This checkout fixture starts verified; email confirmation has dedicated HTTP tests.
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            userAccountRepository.findById(ownerAccount.getId()).orElseThrow().verifyEmail();
+        });
         var login = login(new LoginRequest(email, PASSWORD));
         ownerAuthorization = "Bearer " + login.accessToken();
     }

@@ -9,6 +9,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import jakarta.persistence.EntityManager;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 
 @SpringBootTest
 @Testcontainers
@@ -21,4 +23,8 @@ public abstract class PostgresContainer {
 
     @Autowired
     protected EntityManager entityManager;
+
+    // Business tests do not send real registration emails; verification tests capture this sender.
+    @MockitoBean
+    protected EmailVerificationEmailSender emailVerificationEmailSender;
 }

@@ -53,6 +53,8 @@ class AuthServiceTest {
     private AccessTokenService accessTokenService;
     @Mock
     private PasswordResetTokenRepository passwordResetTokenRepository;
+    @Mock
+    private EmailVerificationService emailVerificationService;
 
     @InjectMocks
     private AuthService authService;
@@ -82,6 +84,8 @@ class AuthServiceTest {
         assertThat(userAccountResponse.id()).isEqualTo(ACCOUNT_ID);
         assertThat(userAccountResponse.email()).isEqualTo(EMAIL);
         assertThat(userAccountResponse.role()).isEqualTo(UserRole.CUSTOMER);
+        assertThat(userAccountResponse.emailVerified()).isFalse();
+        verify(emailVerificationService).sendVerification(savedUserAccount);
     }
 
     @Test
@@ -161,7 +165,7 @@ class AuthServiceTest {
                 UserRole.CUSTOMER,
                 "access_token",
                 "Bearer",
-                Instant.parse("2030-01-01T12:30:00Z"));
+                Instant.parse("2030-01-01T12:30:00Z"), false);
         when(accessTokenService.generateLoginToken(userAccountEntity)).thenReturn(expectedLoginResponse);
 
         var loginResponse = authService.login(loginRequest);

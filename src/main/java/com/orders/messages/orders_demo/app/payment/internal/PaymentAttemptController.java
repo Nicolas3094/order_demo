@@ -79,6 +79,7 @@ public class PaymentAttemptController {
         var orderResponse = orderInternalApi.getOrderById(orderId);
 
         customerAccessPolicy.requireOwner(authenticatedUser, orderResponse.customerId());
+        customerAccessPolicy.requireVerifiedEmail(authenticatedUser);
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(paymentAttemptService.createPaymentAttempt(orderId, paymentRequest));

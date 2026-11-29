@@ -20,6 +20,7 @@ import com.orders.messages.orders_demo.app.auth.internal.exceptions.EmailNotFoun
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidCredentialsException;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidPasswordChangeException;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidPasswordResetTokenException;
+import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidEmailVerificationTokenException;
 import com.orders.messages.orders_demo.app.customer.internal.exceptions.CustomerNotFoundException;
 import com.orders.messages.orders_demo.app.customer.internal.exceptions.CustomerStateException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderItemStateException;
@@ -42,6 +43,12 @@ import jakarta.servlet.http.HttpServletRequest;
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(InvalidEmailVerificationTokenException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidEmailVerificationToken(
+            InvalidEmailVerificationTokenException exception, HttpServletRequest request) {
+        return handleBadRequest(exception, request);
+    }
 
     @ExceptionHandler(InvalidPasswordResetTokenException.class)
     public ResponseEntity<ErrorResponse> handleInvalidPasswordResetToken(

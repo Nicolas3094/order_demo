@@ -7,7 +7,7 @@ import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
 public final class UserAccountMapper {
 
     public static UserAccountResponse toResponse(UserAccountEntity entity) {
-        return new UserAccountResponse(entity.getId(), entity.getEmail(), entity.getRole());
+        return new UserAccountResponse(entity.getId(), entity.getEmail(), entity.getRole(), entity.isEmailVerified());
     }
 
     public static UserAccountEntity toEntity(String email, String passwordHash, UUID customerId) {

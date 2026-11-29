@@ -52,6 +52,7 @@ public class OrderController {
     public ResponseEntity<OrderResponse> createOrder(@Valid @RequestBody CreateOrderRequest createOrderRequest,
             @AuthenticationPrincipal AuthenticatedUser authenticatedUser) {
         customerAccessPolicy.requireOwnerOrAdmin(authenticatedUser, createOrderRequest.customerId());
+        customerAccessPolicy.requireVerifiedEmail(authenticatedUser);
 
         var result = orderService.createOrReuseOrder(createOrderRequest);
 

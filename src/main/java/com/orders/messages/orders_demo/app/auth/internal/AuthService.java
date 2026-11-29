@@ -27,17 +27,20 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final AccessTokenService accessTokenService;
     private final PasswordResetTokenRepository passwordResetTokenRepository;
+    private final EmailVerificationService emailVerificationService;
 
     public AuthService(UserAccountRepository userAccountRepository,
             CustomerInternalApi customerInternalApi,
             PasswordEncoder passwordEncoder,
             AccessTokenService accessTokenService,
-            PasswordResetTokenRepository passwordResetTokenRepository) {
+            PasswordResetTokenRepository passwordResetTokenRepository,
+            EmailVerificationService emailVerificationService) {
         this.userAccountRepository = userAccountRepository;
         this.customerInternalApi = customerInternalApi;
         this.passwordEncoder = passwordEncoder;
         this.accessTokenService = accessTokenService;
         this.passwordResetTokenRepository = passwordResetTokenRepository;
+        this.emailVerificationService = emailVerificationService;
     }
 
     /** Ends the session represented by the supplied access token. */
@@ -64,6 +67,7 @@ public class AuthService {
                 passwordEncoder.encode(registerRequest.password()),
                 customerId));
 
+        emailVerificationService.sendVerification(userAccount);
         return UserAccountMapper.toResponse(userAccount);
     }
 

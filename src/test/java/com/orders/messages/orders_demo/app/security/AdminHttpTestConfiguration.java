@@ -21,7 +21,7 @@ public class AdminHttpTestConfiguration {
     @Bean
     public MockMvcBuilderCustomizer administratorRequests() {
         var authenticatedAdmin = new AuthenticatedUser(
-                UUID.randomUUID(), UUID.randomUUID(), "test-admin@example.com", UserRole.ADMIN);
+                UUID.randomUUID(), UUID.randomUUID(), "test-admin@example.com", UserRole.ADMIN, true);
         var adminAuthentication = new UsernamePasswordAuthenticationToken(
                 authenticatedAdmin, null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
         return builder -> builder.defaultRequest(get("/").with(authentication(adminAuthentication)));

@@ -1,0 +1,105 @@
+package com.orders.messages.orders_demo.app.repositories;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Instant;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.auth.internal.EmailVerificationTokenEntity;
+import com.orders.messages.orders_demo.app.auth.internal.EmailVerificationTokenRepository;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
+import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
+
+@Transactional
+class EmailVerificationTokenRepositoryIntegrationTest extends PostgresContainer {
+    private static final String TOKEN_HASH = "a".repeat(64);
+    private static final Instant EXPIRES_AT = Instant.parse("2030-01-01T12:15:00Z");
+
+    @Autowired
+    private EmailVerificationTokenRepository emailVerificationTokenRepository;
+    @Autowired
+    private UserAccountRepository userAccountRepository;
+    @Autowired
+    private CustomerRepository customerRepository;
+
+    @Test
+    void shouldPersistAndFindVerificationTokenWithAccountAndExpiration() {
+        var account = persistAccount();
+        var savedVerificationToken = emailVerificationTokenRepository.saveAndFlush(createVerificationToken(account, TOKEN_HASH));
+        entityManager.clear();
+
+        var persistedVerificationToken = emailVerificationTokenRepository.findByTokenHash(TOKEN_HASH).orElseThrow();
+
+        assertThat(persistedVerificationToken).isNotSameAs(savedVerificationToken);
+        assertThat(persistedVerificationToken.getId()).isEqualTo(savedVerificationToken.getId());
+        assertThat(persistedVerificationToken.getAccount().getId()).isEqualTo(account.getId());
+        assertThat(persistedVerificationToken.getExpiresAt()).isEqualTo(EXPIRES_AT);
+        assertThat(persistedVerificationToken.getCreatedAt()).isNotNull();
+    }
+
+    @Test
+    void shouldRejectDuplicateVerificationHashAcrossAccounts() {
+        var firstAccount = persistAccount();
+        var otherAccount = persistAccount();
+        emailVerificationTokenRepository.saveAndFlush(createVerificationToken(firstAccount, TOKEN_HASH));
+
+        assertThatThrownBy(() -> emailVerificationTokenRepository.saveAndFlush(createVerificationToken(otherAccount, TOKEN_HASH)))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("uk_email_verification_token_hash");
+    }
+
+    @Test
+    void shouldDeleteOnlyTokensOfRequestedAccount() {
+        var account = persistAccount();
+        var otherAccount = persistAccount();
+        var firstToken = emailVerificationTokenRepository.saveAndFlush(createVerificationToken(account, TOKEN_HASH));
+        var secondToken = emailVerificationTokenRepository.saveAndFlush(createVerificationToken(account, "b".repeat(64)));
+        var otherToken = emailVerificationTokenRepository.saveAndFlush(createVerificationToken(otherAccount, "c".repeat(64)));
+
+        emailVerificationTokenRepository.deleteAllByAccountId(account.getId());
+        entityManager.clear();
+
+        assertThat(emailVerificationTokenRepository.findById(firstToken.getId())).isEmpty();
+        assertThat(emailVerificationTokenRepository.findById(secondToken.getId())).isEmpty();
+        assertThat(emailVerificationTokenRepository.findById(otherToken.getId())).isPresent();
+        assertThat(userAccountRepository.findById(account.getId())).isPresent();
+    }
+
+    @Test
+    void shouldDeleteVerificationTokensWhenAccountIsDeleted() {
+        var account = persistAccount();
+        var verificationToken = emailVerificationTokenRepository.saveAndFlush(createVerificationToken(account, TOKEN_HASH));
+
+        userAccountRepository.delete(account);
+        userAccountRepository.flush();
+        entityManager.clear();
+
+        assertThat(emailVerificationTokenRepository.findById(verificationToken.getId())).isEmpty();
+        assertThat(customerRepository.findById(account.getCustomerId())).isPresent();
+    }
+
+    @Test
+    void shouldReturnEmptyForUnknownVerificationHash() {
+        assertThat(emailVerificationTokenRepository.findByTokenHash(TOKEN_HASH)).isEmpty();
+    }
+
+    private EmailVerificationTokenEntity createVerificationToken(UserAccountEntity account, String tokenHash) {
+        return EmailVerificationTokenEntity.builder().account(account).tokenHash(tokenHash).expiresAt(EXPIRES_AT).build();
+    }
+
+    private UserAccountEntity persistAccount() {
+        String email = UUID.randomUUID() + "@example.com";
+        var customer = customerRepository.saveAndFlush(new CustomerEntity(email, "Test Customer"));
+        return userAccountRepository.saveAndFlush(UserAccountEntity.builder().customerId(customer.getId())
+                .email(email).passwordHash("unused-password-hash").build());
+    }
+}

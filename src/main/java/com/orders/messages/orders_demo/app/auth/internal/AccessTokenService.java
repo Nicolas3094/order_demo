@@ -56,7 +56,8 @@ public class AccessTokenService {
                 userAccountEntity.getRole(),
                 rawToken,
                 /* tokenType= */"Bearer",
-                expiresAt);
+                expiresAt,
+                userAccountEntity.isEmailVerified());
     }
 
     @Transactional(readOnly = true)
@@ -90,7 +91,8 @@ public class AccessTokenService {
                 accessToken.getAccount().getId(),
                 accessToken.getAccount().getCustomerId(),
                 accessToken.getAccount().getEmail(),
-                accessToken.getAccount().getRole());
+                accessToken.getAccount().getRole(),
+                accessToken.getAccount().isEmailVerified());
 
     }
 

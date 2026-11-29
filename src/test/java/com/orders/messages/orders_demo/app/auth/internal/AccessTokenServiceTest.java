@@ -70,6 +70,7 @@ class AccessTokenServiceTest {
         assertThat(loginResponse.customerId()).isEqualTo(userAccount.getCustomerId());
         assertThat(loginResponse.email()).isEqualTo(userAccount.getEmail());
         assertThat(loginResponse.role()).isEqualTo(userAccount.getRole());
+        assertThat(loginResponse.emailVerified()).isEqualTo(userAccount.isEmailVerified());
         assertThat(loginResponse.tokenType()).isEqualTo("Bearer");
         assertThat(loginResponse.accessToken()).isNotBlank();
     }
@@ -169,6 +170,7 @@ class AccessTokenServiceTest {
         assertThat(authenticatedUser.customerId()).isEqualTo(userAccount.getCustomerId());
         assertThat(authenticatedUser.email()).isEqualTo(userAccount.getEmail());
         assertThat(authenticatedUser.role()).isEqualTo(userRole);
+        assertThat(authenticatedUser.emailVerified()).isEqualTo(userAccount.isEmailVerified());
         verify(accessTokenRepository).findByTokenHash(tokenHash);
         verify(customerInternalApi).getCustomer(userAccount.getCustomerId());
         verify(accessTokenRepository, never()).save(any(AccessTokenEntity.class));
