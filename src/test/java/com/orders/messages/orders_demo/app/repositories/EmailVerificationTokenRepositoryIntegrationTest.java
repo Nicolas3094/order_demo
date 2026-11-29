@@ -96,6 +96,43 @@ class EmailVerificationTokenRepositoryIntegrationTest extends PostgresContainer 
         return EmailVerificationTokenEntity.builder().account(account).tokenHash(tokenHash).expiresAt(EXPIRES_AT).build();
     }
 
+    @Test
+    void shouldDeleteExpiredAndExactlyDueTokensWhileKeepingFutureTokenAndAccount() {
+        Instant expirationTime = Instant.parse("2030-01-01T12:00:00Z");
+        var userAccount = persistAccount();
+        var expiredToken = emailVerificationTokenRepository.saveAndFlush(EmailVerificationTokenEntity.builder()
+                .account(userAccount).tokenHash("d".repeat(64)).expiresAt(expirationTime.minusSeconds(1)).build());
+        var exactlyDueToken = emailVerificationTokenRepository.saveAndFlush(EmailVerificationTokenEntity.builder()
+                .account(userAccount).tokenHash("e".repeat(64)).expiresAt(expirationTime).build());
+        var futureToken = emailVerificationTokenRepository.saveAndFlush(EmailVerificationTokenEntity.builder()
+                .account(userAccount).tokenHash("f".repeat(64)).expiresAt(expirationTime.plusSeconds(1)).build());
+        entityManager.clear();
+
+        int deletedTokens = emailVerificationTokenRepository.deleteByExpiresAtLessThanEqual(expirationTime);
+        entityManager.clear();
+
+        assertThat(deletedTokens).isEqualTo(2);
+        assertThat(emailVerificationTokenRepository.findById(expiredToken.getId())).isEmpty();
+        assertThat(emailVerificationTokenRepository.findById(exactlyDueToken.getId())).isEmpty();
+        assertThat(emailVerificationTokenRepository.findById(futureToken.getId())).isPresent();
+        assertThat(userAccountRepository.findById(userAccount.getId())).isPresent();
+    }
+
+    @Test
+    void shouldReturnZeroWhenNoTokensAreDueForDeletion() {
+        Instant expirationTime = Instant.parse("2030-01-01T12:00:00Z");
+        var futureToken = emailVerificationTokenRepository.saveAndFlush(EmailVerificationTokenEntity.builder()
+                .account(persistAccount()).tokenHash("f".repeat(64))
+                .expiresAt(expirationTime.plusSeconds(1)).build());
+        entityManager.clear();
+
+        int deletedTokens = emailVerificationTokenRepository.deleteByExpiresAtLessThanEqual(expirationTime);
+        entityManager.clear();
+
+        assertThat(deletedTokens).isZero();
+        assertThat(emailVerificationTokenRepository.findById(futureToken.getId())).isPresent();
+    }
+
     private UserAccountEntity persistAccount() {
         String email = UUID.randomUUID() + "@example.com";
         var customer = customerRepository.saveAndFlush(new CustomerEntity(email, "Test Customer"));

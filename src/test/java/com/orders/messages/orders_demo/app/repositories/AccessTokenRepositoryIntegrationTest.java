@@ -211,6 +211,43 @@ class AccessTokenRepositoryIntegrationTest extends PostgresContainer {
         assertThat(customerRepository.findById(deletedAccount.getCustomerId())).isPresent();
     }
 
+    @Test
+    void shouldDeleteExpiredAndExactlyDueTokensWhileKeepingFutureTokenAndAccount() {
+        Instant expirationTime = Instant.parse("2030-01-01T12:00:00Z");
+        var userAccount = persistAccount();
+        var expiredToken = accessTokenRepository.saveAndFlush(AccessTokenEntity.builder()
+                .account(userAccount).tokenHash("d".repeat(64)).expiresAt(expirationTime.minusSeconds(1)).build());
+        var exactlyDueToken = accessTokenRepository.saveAndFlush(AccessTokenEntity.builder()
+                .account(userAccount).tokenHash("e".repeat(64)).expiresAt(expirationTime).build());
+        var futureToken = accessTokenRepository.saveAndFlush(AccessTokenEntity.builder()
+                .account(userAccount).tokenHash("f".repeat(64)).expiresAt(expirationTime.plusSeconds(1)).build());
+        entityManager.clear();
+
+        int deletedTokens = accessTokenRepository.deleteByExpiresAtLessThanEqual(expirationTime);
+        entityManager.clear();
+
+        assertThat(deletedTokens).isEqualTo(2);
+        assertThat(accessTokenRepository.findById(expiredToken.getId())).isEmpty();
+        assertThat(accessTokenRepository.findById(exactlyDueToken.getId())).isEmpty();
+        assertThat(accessTokenRepository.findById(futureToken.getId())).isPresent();
+        assertThat(userAccountRepository.findById(userAccount.getId())).isPresent();
+    }
+
+    @Test
+    void shouldReturnZeroWhenNoTokensAreDueForDeletion() {
+        Instant expirationTime = Instant.parse("2030-01-01T12:00:00Z");
+        var futureToken = accessTokenRepository.saveAndFlush(AccessTokenEntity.builder()
+                .account(persistAccount()).tokenHash("f".repeat(64))
+                .expiresAt(expirationTime.plusSeconds(1)).build());
+        entityManager.clear();
+
+        int deletedTokens = accessTokenRepository.deleteByExpiresAtLessThanEqual(expirationTime);
+        entityManager.clear();
+
+        assertThat(deletedTokens).isZero();
+        assertThat(accessTokenRepository.findById(futureToken.getId())).isPresent();
+    }
+
     private UserAccountEntity persistAccount() {
         String email = UUID.randomUUID() + "@example.com";
         UUID customerId = customerRepository.saveAndFlush(new CustomerEntity(email, "Test Customer")).getId();
