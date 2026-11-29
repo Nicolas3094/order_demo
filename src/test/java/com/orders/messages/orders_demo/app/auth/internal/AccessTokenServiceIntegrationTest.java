@@ -336,6 +336,104 @@ class AccessTokenServiceIntegrationTest extends PostgresContainer {
         });
     }
 
+    /*
+     * REVOKE TOKEN
+     */
+
+    @Test
+    void shouldRevokeTokenWithoutDeletingAccountOrCustomer() {
+        var userAccount = persistAccount();
+        var loginResponse = accessTokenService.generateLoginToken(userAccount);
+        var initialAccessToken = readAndTrackToken(loginResponse.accessToken());
+
+        accessTokenService.revokeToken(loginResponse.accessToken());
+
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            assertThat(accessTokenRepository.findById(initialAccessToken.getId())).isEmpty();
+            assertThat(userAccountRepository.findById(userAccount.getId())).isPresent();
+            assertThat(customerRepository.findById(userAccount.getCustomerId())).isPresent();
+        });
+        assertThatThrownBy(() -> accessTokenService.authenticate(loginResponse.accessToken()))
+                .isInstanceOf(InvalidAccessTokenException.class);
+    }
+
+    @Test
+    void shouldRevokeOnlyCurrentTokenAndKeepAnotherTokenOfSameAccountValid() {
+        var userAccount = persistAccount();
+        var currentLoginResponse = accessTokenService.generateLoginToken(userAccount);
+        var otherLoginResponse = accessTokenService.generateLoginToken(userAccount);
+        var currentAccessToken = readAndTrackToken(currentLoginResponse.accessToken());
+        var otherAccessToken = readAndTrackToken(otherLoginResponse.accessToken());
+
+        accessTokenService.revokeToken(currentLoginResponse.accessToken());
+
+        assertThat(accessTokenRepository.findById(currentAccessToken.getId())).isEmpty();
+        assertTokenDidNotChange(otherAccessToken, userAccount.getId());
+        assertThat(accessTokenService.authenticate(otherLoginResponse.accessToken()).accountId())
+                .isEqualTo(userAccount.getId());
+    }
+
+    @Test
+    void shouldKeepAnotherAccountsTokenValidAfterRevocation() {
+        var currentAccount = persistAccount();
+        var otherAccount = persistAccount();
+        var currentLoginResponse = accessTokenService.generateLoginToken(currentAccount);
+        var otherLoginResponse = accessTokenService.generateLoginToken(otherAccount);
+        readAndTrackToken(currentLoginResponse.accessToken());
+        var otherAccessToken = readAndTrackToken(otherLoginResponse.accessToken());
+
+        accessTokenService.revokeToken(currentLoginResponse.accessToken());
+
+        assertTokenDidNotChange(otherAccessToken, otherAccount.getId());
+        assertThat(accessTokenService.authenticate(otherLoginResponse.accessToken()).accountId())
+                .isEqualTo(otherAccount.getId());
+    }
+
+    @Test
+    void shouldAllowRepeatedRevocationWithoutAffectingOtherTokens() {
+        var userAccount = persistAccount();
+        var currentLoginResponse = accessTokenService.generateLoginToken(userAccount);
+        var otherLoginResponse = accessTokenService.generateLoginToken(userAccount);
+        var currentAccessToken = readAndTrackToken(currentLoginResponse.accessToken());
+        var otherAccessToken = readAndTrackToken(otherLoginResponse.accessToken());
+
+        accessTokenService.revokeToken(currentLoginResponse.accessToken());
+        accessTokenService.revokeToken(currentLoginResponse.accessToken());
+
+        assertThat(accessTokenRepository.findById(currentAccessToken.getId())).isEmpty();
+        assertTokenDidNotChange(otherAccessToken, userAccount.getId());
+    }
+
+    @Test
+    void shouldIgnoreUnknownTokenWithoutChangingExistingToken() {
+        var userAccount = persistAccount();
+        var loginResponse = accessTokenService.generateLoginToken(userAccount);
+        var initialAccessToken = readAndTrackToken(loginResponse.accessToken());
+
+        accessTokenService.revokeToken("unknown-access-token");
+
+        assertTokenDidNotChange(initialAccessToken, userAccount.getId());
+        assertThat(accessTokenService.authenticate(loginResponse.accessToken()).accountId())
+                .isEqualTo(userAccount.getId());
+    }
+
+    @Test
+    void shouldRestoreRevokedTokenWhenCallerTransactionRollsBack() {
+        var userAccount = persistAccount();
+        var loginResponse = accessTokenService.generateLoginToken(userAccount);
+        var initialAccessToken = readAndTrackToken(loginResponse.accessToken());
+
+        assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(transactionStatus -> {
+            accessTokenService.revokeToken(loginResponse.accessToken());
+            assertThat(accessTokenRepository.findByTokenHash(initialAccessToken.getTokenHash())).isEmpty();
+            throw new IllegalStateException("Caller transaction failed.");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("Caller transaction failed.");
+
+        assertTokenDidNotChange(initialAccessToken, userAccount.getId());
+        assertThat(accessTokenService.authenticate(loginResponse.accessToken()).accountId())
+                .isEqualTo(userAccount.getId());
+    }
+
     private AccessTokenEntity readAndTrackToken(String rawToken) {
         String tokenHash = calculateSha256Hash(rawToken);
         return transactionTemplate.execute(status -> {

@@ -35,6 +35,11 @@ public class AuthService {
         this.accessTokenService = accessTokenService;
     }
 
+    /** Ends the session represented by the supplied access token. */
+    public void logout(String rawToken) {
+        accessTokenService.revokeToken(rawToken);
+    }
+
     @Transactional
     public UserAccountResponse register(RegisterRequest registerRequest) {
 

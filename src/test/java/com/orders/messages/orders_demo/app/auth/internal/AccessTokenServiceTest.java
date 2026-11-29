@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
@@ -284,6 +285,41 @@ class AccessTokenServiceTest {
         assertThatThrownBy(() -> accessTokenService.authenticate(RAW_TOKEN)).isSameAs(customerLookupFailure);
 
         verify(accessTokenRepository, never()).save(any(AccessTokenEntity.class));
+    }
+
+    /*
+     * REVOKE TOKEN
+     */
+
+    @Test
+    void revokeToken_WhenRawTokenIsProvided_ShouldDeleteOnlyByItsHash() {
+        accessTokenService.revokeToken(RAW_TOKEN);
+
+        verify(accessTokenRepository).deleteByTokenHash(tokenHash);
+        verify(accessTokenRepository, never()).deleteByTokenHash(RAW_TOKEN);
+        verify(accessTokenRepository, never()).findByTokenHash(any());
+        verifyNoInteractions(customerInternalApi);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = { " ", "\t\n" })
+    void revokeToken_WhenTokenIsNullOrBlank_ShouldRejectWithoutConsultingRepository(String invalidToken) {
+        assertThatThrownBy(() -> accessTokenService.revokeToken(invalidToken))
+                .isInstanceOf(InvalidAccessTokenException.class)
+                .hasMessage("Invalid or expired access token.");
+
+        verifyNoInteractions(accessTokenRepository, customerInternalApi);
+    }
+
+    @Test
+    void revokeToken_WhenDeletionFails_ShouldPropagateOriginalFailure() {
+        var tokenDeletionFailure = new DataAccessResourceFailureException("Token database is unavailable.");
+        doThrow(tokenDeletionFailure).when(accessTokenRepository).deleteByTokenHash(tokenHash);
+
+        assertThatThrownBy(() -> accessTokenService.revokeToken(RAW_TOKEN)).isSameAs(tokenDeletionFailure);
+
+        verifyNoInteractions(customerInternalApi);
     }
 
     private AccessTokenEntity createAccessToken(UserAccountEntity userAccount, Instant expirationTime) {

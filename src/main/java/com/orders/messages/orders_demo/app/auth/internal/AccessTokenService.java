@@ -93,6 +93,17 @@ public class AccessTokenService {
 
     }
 
+    /** Revokes only the supplied token; an already removed token has no effect. */
+    @Transactional
+    public void revokeToken(String rawToken) {
+        if (Objects.isNull(rawToken) || rawToken.isBlank()) {
+            throw new InvalidAccessTokenException();
+        }
+
+        String tokenHash = hashToken(rawToken);
+        accessTokenRepository.deleteByTokenHash(tokenHash);
+    }
+
     private String generateToken() {
         byte[] randomBytes = new byte[32];
         secureRandom.nextBytes(randomBytes);

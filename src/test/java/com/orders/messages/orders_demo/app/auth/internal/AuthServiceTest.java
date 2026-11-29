@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -271,6 +272,31 @@ class AuthServiceTest {
         loginOrder.verify(customerInternalApi).getCustomer(CUSTOMER_ID);
         verify(userAccountRepository, never()).save(any(UserAccountEntity.class));
         verifyNoInteractions(accessTokenService);
+    }
+
+    /*
+     * LOGOUT
+     */
+
+    @Test
+    void logout_WhenTokenIsProvided_ShouldRevokeItWithoutChangingAccountOrCustomer() {
+        String rawToken = "current-access-token";
+
+        authService.logout(rawToken);
+
+        verify(accessTokenService).revokeToken(rawToken);
+        verifyNoInteractions(userAccountRepository, customerInternalApi, passwordEncoder);
+    }
+
+    @Test
+    void logout_WhenRevocationFails_ShouldPropagateOriginalFailure() {
+        String rawToken = "current-access-token";
+        var tokenDeletionFailure = new DataAccessResourceFailureException("Token database is unavailable.");
+        doThrow(tokenDeletionFailure).when(accessTokenService).revokeToken(rawToken);
+
+        assertThatThrownBy(() -> authService.logout(rawToken)).isSameAs(tokenDeletionFailure);
+
+        verifyNoInteractions(userAccountRepository, customerInternalApi, passwordEncoder);
     }
 
     private RegisterRequest createRegisterRequest() {

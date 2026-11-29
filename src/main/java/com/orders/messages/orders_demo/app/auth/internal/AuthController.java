@@ -1,9 +1,11 @@
 package com.orders.messages.orders_demo.app.auth.internal;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -22,6 +24,15 @@ public class AuthController {
 
     public AuthController(AuthService authService) {
         this.authService = authService;
+    }
+
+    /** Revokes the current Bearer token without affecting other sessions. */
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout(@RequestHeader(HttpHeaders.AUTHORIZATION) String authorizationHeader) {
+        // The Bearer filter validates this header before the controller is reached.
+        String rawToken = authorizationHeader.substring(7);
+        authService.logout(rawToken);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/register")
