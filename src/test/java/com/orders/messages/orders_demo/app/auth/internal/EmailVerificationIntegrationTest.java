@@ -446,7 +446,7 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
     }
 
     private ResultActions performVerification(String rawToken) throws Exception {
-        return mockMvc.perform(post(VERIFY_PATH).contentType(MediaType.APPLICATION_JSON)
+        return mockMvc.perform(post(VERIFY_PATH).with(fromTestClient()).contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(new VerifyEmailRequest(rawToken))));
     }
 

@@ -4,7 +4,11 @@ public class AuthRateLimitExceededException extends RuntimeException {
     private final long retryAfterSeconds;
 
     public AuthRateLimitExceededException(long retryAfterSeconds) {
-        super("Too many login attempts. Try again later.");
+        this("Too many login attempts. Try again later.", retryAfterSeconds);
+    }
+
+    public AuthRateLimitExceededException(String message, long retryAfterSeconds) {
+        super(message);
         this.retryAfterSeconds = retryAfterSeconds;
     }
 

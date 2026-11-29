@@ -527,7 +527,7 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
     private UserAccountResponse register(RegisterRequest request) throws Exception {
 
         var result = mockMvc.perform(
-                post(AUTH_BASE_PATH + "/register")
+                post(AUTH_BASE_PATH + "/register").with(fromTestClient())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())

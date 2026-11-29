@@ -62,7 +62,8 @@ public class AuthController {
 
     @PostMapping("/register")
     public ResponseEntity<UserAccountResponse> register(
-            @Valid @RequestBody RegisterRequest request) {
+            @Valid @RequestBody RegisterRequest request, HttpServletRequest httpRequest) {
+        authAttemptLimiter.checkRegistration(httpRequest.getRemoteAddr());
         return ResponseEntity.status(HttpStatus.CREATED).body(authService.register(request));
     }
 

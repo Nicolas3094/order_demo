@@ -338,7 +338,7 @@ class PasswordResetIntegrationTest extends PostgresContainer {
         var account = registerAccount();
         var resetEmail = requestResetEmail(account.getEmail());
 
-        mockMvc.perform(post(RESET_PATH).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post(RESET_PATH).with(fromTestClient()).contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(resetPasswordRequest)))
                 .andExpect(status().isBadRequest());
 
@@ -409,12 +409,12 @@ class PasswordResetIntegrationTest extends PostgresContainer {
     }
 
     private ResultActions performForgotPassword(String email) throws Exception {
-        return mockMvc.perform(post(FORGOT_PATH).contentType(MediaType.APPLICATION_JSON)
+        return mockMvc.perform(post(FORGOT_PATH).with(fromTestClient()).contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(new ForgotPasswordRequest(email))));
     }
 
     private ResultActions performResetPassword(String rawToken, String newPassword) throws Exception {
-        return mockMvc.perform(post(RESET_PATH).contentType(MediaType.APPLICATION_JSON)
+        return mockMvc.perform(post(RESET_PATH).with(fromTestClient()).contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(new ResetPasswordRequest(rawToken, newPassword))));
     }
 
