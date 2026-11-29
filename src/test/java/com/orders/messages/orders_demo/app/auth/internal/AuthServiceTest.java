@@ -51,6 +51,8 @@ class AuthServiceTest {
     private CustomerInternalApi customerInternalApi;
     @Mock
     private AccessTokenService accessTokenService;
+    @Mock
+    private PasswordResetTokenRepository passwordResetTokenRepository;
 
     @InjectMocks
     private AuthService authService;
@@ -327,7 +329,7 @@ class AuthServiceTest {
     void changePassword_WhenCurrentPasswordMatches_ShouldSaveNewHashAndRevokeAllSessions() {
         var userAccount = createSavedUserAccount();
         var changePasswordRequest = new ChangePasswordRequest(PASSWORD, "new-secure-password");
-        when(userAccountRepository.findById(ACCOUNT_ID)).thenReturn(Optional.of(userAccount));
+        when(userAccountRepository.findByIdForUpdate(ACCOUNT_ID)).thenReturn(Optional.of(userAccount));
         when(passwordEncoder.matches(PASSWORD, userAccount.getPasswordHash())).thenReturn(true);
         when(passwordEncoder.encode(changePasswordRequest.newPassword())).thenReturn("new-encoded-password-hash");
 
@@ -335,19 +337,20 @@ class AuthServiceTest {
 
         assertThat(userAccount.getPasswordHash()).isEqualTo("new-encoded-password-hash");
         var passwordChangeOrder = inOrder(userAccountRepository, passwordEncoder, accessTokenService);
-        passwordChangeOrder.verify(userAccountRepository).findById(ACCOUNT_ID);
+        passwordChangeOrder.verify(userAccountRepository).findByIdForUpdate(ACCOUNT_ID);
         passwordChangeOrder.verify(passwordEncoder).matches(PASSWORD, "encoded-password-hash");
         passwordChangeOrder.verify(passwordEncoder).matches(changePasswordRequest.newPassword(), "encoded-password-hash");
         passwordChangeOrder.verify(passwordEncoder).encode(changePasswordRequest.newPassword());
         passwordChangeOrder.verify(userAccountRepository).save(userAccount);
         passwordChangeOrder.verify(accessTokenService).revokeAllTokens(ACCOUNT_ID);
+        verify(passwordResetTokenRepository).deleteAllByAccountId(ACCOUNT_ID);
         verifyNoInteractions(customerInternalApi);
     }
 
     @Test
     void changePassword_WhenAccountDoesNotExist_ShouldRejectWithoutChangingAnything() {
         var changePasswordRequest = new ChangePasswordRequest(PASSWORD, "new-secure-password");
-        when(userAccountRepository.findById(ACCOUNT_ID)).thenReturn(Optional.empty());
+        when(userAccountRepository.findByIdForUpdate(ACCOUNT_ID)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> authService.changePassword(ACCOUNT_ID, changePasswordRequest))
                 .isInstanceOf(InvalidCredentialsException.class)
@@ -361,7 +364,7 @@ class AuthServiceTest {
     void changePassword_WhenCurrentPasswordDoesNotMatch_ShouldRejectWithoutSavingOrRevokingSessions() {
         var userAccount = createSavedUserAccount();
         var changePasswordRequest = new ChangePasswordRequest("wrong-current-password", "new-secure-password");
-        when(userAccountRepository.findById(ACCOUNT_ID)).thenReturn(Optional.of(userAccount));
+        when(userAccountRepository.findByIdForUpdate(ACCOUNT_ID)).thenReturn(Optional.of(userAccount));
 
         assertThatThrownBy(() -> authService.changePassword(ACCOUNT_ID, changePasswordRequest))
                 .isInstanceOf(InvalidCredentialsException.class)
@@ -378,7 +381,7 @@ class AuthServiceTest {
     void changePassword_WhenNewPasswordMatchesCurrentPassword_ShouldRejectWithoutEffects() {
         var userAccount = createSavedUserAccount();
         var changePasswordRequest = new ChangePasswordRequest(PASSWORD, PASSWORD);
-        when(userAccountRepository.findById(ACCOUNT_ID)).thenReturn(Optional.of(userAccount));
+        when(userAccountRepository.findByIdForUpdate(ACCOUNT_ID)).thenReturn(Optional.of(userAccount));
         when(passwordEncoder.matches(PASSWORD, userAccount.getPasswordHash())).thenReturn(true);
 
         assertThatThrownBy(() -> authService.changePassword(ACCOUNT_ID, changePasswordRequest))
@@ -396,7 +399,7 @@ class AuthServiceTest {
         var userAccount = createSavedUserAccount();
         var changePasswordRequest = new ChangePasswordRequest(PASSWORD, "new-secure-password");
         var encodingFailure = new IllegalStateException("Password encoding failed.");
-        when(userAccountRepository.findById(ACCOUNT_ID)).thenReturn(Optional.of(userAccount));
+        when(userAccountRepository.findByIdForUpdate(ACCOUNT_ID)).thenReturn(Optional.of(userAccount));
         when(passwordEncoder.matches(PASSWORD, userAccount.getPasswordHash())).thenReturn(true);
         when(passwordEncoder.encode(changePasswordRequest.newPassword())).thenThrow(encodingFailure);
 
@@ -413,7 +416,7 @@ class AuthServiceTest {
         var userAccount = createSavedUserAccount();
         var changePasswordRequest = new ChangePasswordRequest(PASSWORD, "new-secure-password");
         var accountSaveFailure = new DataAccessResourceFailureException("Account could not be saved.");
-        when(userAccountRepository.findById(ACCOUNT_ID)).thenReturn(Optional.of(userAccount));
+        when(userAccountRepository.findByIdForUpdate(ACCOUNT_ID)).thenReturn(Optional.of(userAccount));
         when(passwordEncoder.matches(PASSWORD, userAccount.getPasswordHash())).thenReturn(true);
         when(passwordEncoder.encode(changePasswordRequest.newPassword())).thenReturn("new-encoded-password-hash");
         when(userAccountRepository.save(userAccount)).thenThrow(accountSaveFailure);
@@ -429,7 +432,7 @@ class AuthServiceTest {
         var userAccount = createSavedUserAccount();
         var changePasswordRequest = new ChangePasswordRequest(PASSWORD, "new-secure-password");
         var tokenDeletionFailure = new DataAccessResourceFailureException("Token database is unavailable.");
-        when(userAccountRepository.findById(ACCOUNT_ID)).thenReturn(Optional.of(userAccount));
+        when(userAccountRepository.findByIdForUpdate(ACCOUNT_ID)).thenReturn(Optional.of(userAccount));
         when(passwordEncoder.matches(PASSWORD, userAccount.getPasswordHash())).thenReturn(true);
         when(passwordEncoder.encode(changePasswordRequest.newPassword())).thenReturn("new-encoded-password-hash");
         doThrow(tokenDeletionFailure).when(accessTokenService).revokeAllTokens(ACCOUNT_ID);

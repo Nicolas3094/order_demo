@@ -26,15 +26,18 @@ public class AuthService {
     private final CustomerInternalApi customerInternalApi;
     private final PasswordEncoder passwordEncoder;
     private final AccessTokenService accessTokenService;
+    private final PasswordResetTokenRepository passwordResetTokenRepository;
 
     public AuthService(UserAccountRepository userAccountRepository,
             CustomerInternalApi customerInternalApi,
             PasswordEncoder passwordEncoder,
-            AccessTokenService accessTokenService) {
+            AccessTokenService accessTokenService,
+            PasswordResetTokenRepository passwordResetTokenRepository) {
         this.userAccountRepository = userAccountRepository;
         this.customerInternalApi = customerInternalApi;
         this.passwordEncoder = passwordEncoder;
         this.accessTokenService = accessTokenService;
+        this.passwordResetTokenRepository = passwordResetTokenRepository;
     }
 
     /** Ends the session represented by the supplied access token. */
@@ -80,7 +83,7 @@ public class AuthService {
     /** Updates the password and revokes every session in the same transaction. */
     @Transactional
     public void changePassword(UUID accountId, ChangePasswordRequest changePasswordRequest) {
-        var userAccount = userAccountRepository.findById(accountId)
+        var userAccount = userAccountRepository.findByIdForUpdate(accountId)
                 .orElseThrow(InvalidCredentialsException::new);
 
         if (!passwordEncoder.matches(changePasswordRequest.currentPassword(), userAccount.getPasswordHash())) {
@@ -95,6 +98,7 @@ public class AuthService {
         userAccount.changePasswordHash(newPasswordHash);
         userAccountRepository.save(userAccount);
         accessTokenService.revokeAllTokens(accountId);
+        passwordResetTokenRepository.deleteAllByAccountId(accountId);
     }
 
     private void validatePasswordAndEmail(LoginRequest loginRequest, UserAccountEntity userAccountEntity) {

@@ -1,0 +1,8 @@
+# Start: docker compose -f compose.mailpit.yaml up -d
+# Inbox: http://localhost:8025 ; SMTP: localhost:1025
+services:
+  mailpit:
+    image: axllent/mailpit:v1.27.4
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
