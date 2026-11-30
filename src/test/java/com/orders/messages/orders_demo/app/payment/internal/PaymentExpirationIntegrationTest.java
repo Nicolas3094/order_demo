@@ -40,7 +40,6 @@ import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrde
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptExpirationService;
-import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;

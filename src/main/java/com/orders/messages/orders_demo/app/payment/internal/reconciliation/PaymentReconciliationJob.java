@@ -20,8 +20,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptService;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
-import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderGateway;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderResult;
 

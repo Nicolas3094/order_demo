@@ -48,7 +48,6 @@ import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentFailedRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentSucceededRequest;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
-import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
 @WebMvcTest(PaymentAttemptController.class)

@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.payment.internal.expiration;
+package com.orders.messages.orders_demo.app.payment.internal;
 
 import java.util.List;
 import java.util.UUID;
@@ -9,9 +9,6 @@ import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
-import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
-import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptMapper;
-import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;

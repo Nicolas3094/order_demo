@@ -24,7 +24,6 @@ import com.orders.messages.orders_demo.app.order.internal.*;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.*;
 import com.orders.messages.orders_demo.app.payment.api.*;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.*;
-import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
 class PaymentServiceIntegrationTest extends PostgresContainer {
