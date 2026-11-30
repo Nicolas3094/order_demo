@@ -21,6 +21,7 @@ import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptReque
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentFailedRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentSucceededRequest;
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
 
 import jakarta.validation.Valid;
 
@@ -94,7 +95,8 @@ public class PaymentAttemptController {
         return ResponseEntity.ok(paymentAttemptService.startProcessing(orderId, paymentId));
     }
 
-    // TODO: Replace manual state transition with payment gateway webhook. The
+    // TODO: Replace manual stat
+    // ion with payment gateway webhook. The
     // payment provider will notify successful payments asynchronously.
     @PatchMapping("/{paymentId}/succeeded")
     public ResponseEntity<PaymentAttemptResponse> markPaymentAsSucceeded(

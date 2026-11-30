@@ -20,6 +20,7 @@ import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
 
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
 @Entity
 @Table(name = "payment_attempt", uniqueConstraints = {

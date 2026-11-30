@@ -25,9 +25,9 @@ import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
-import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptService;
-import com.orders.messages.orders_demo.app.payment.internal.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
@@ -115,7 +115,8 @@ class OrderStateConcurrencyIntegrationTest extends PostgresContainer {
         assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(3L);
         var persistedPayments = paymentRepository.findByOrderId(orderId);
         assertThat(persistedPayments).hasSize(1);
-        assertThat(persistedPayments).extracting(PaymentAttemptEntity::getStatus).containsExactly(PaymentStatus.CREATED);
+        assertThat(persistedPayments).extracting(PaymentAttemptEntity::getStatus)
+                .containsExactly(PaymentStatus.CREATED);
         assertThat(persistedPayments.get(0).getAmount()).isEqualByComparingTo("200.00");
         assertThat(persistedPayments.get(0).getIdempotencyKey()).isEqualTo(createPaymentRequest.idempotencyKey());
     }

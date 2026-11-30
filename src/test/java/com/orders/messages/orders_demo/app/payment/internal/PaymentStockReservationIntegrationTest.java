@@ -31,6 +31,8 @@ import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.orders.messages.orders_demo.app.product.internal.exceptions.InvalidProductException;
@@ -369,14 +371,17 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
             entityManager.flush();
             entityManager.clear();
             assertThat(readAvailableStock(productId)).isEqualTo(5L);
-            assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.CANCELLED);
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus())
+                    .isEqualTo(PaymentStatus.CANCELLED);
+            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                    .isEqualTo(OrderStatus.PENDING_PAYMENT);
             throw new IllegalStateException("Caller failed.");
         })).isInstanceOf(IllegalStateException.class).hasMessage("Caller failed.");
 
         assertThat(readAvailableStock(productId)).isEqualTo(3L);
         assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.CREATED);
-        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
     }
 
     @Test
@@ -391,7 +396,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
                 .isInstanceOf(ProductNotFoundException.class);
 
         assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.CREATED);
-        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
         assertThat(paymentRepository.findByOrderId(orderId)).hasSize(1);
         assertThat(productRepository.findById(productId)).isEmpty();
     }
@@ -426,13 +432,15 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
             var processingPayment = paymentRepository.findById(paymentId).orElseThrow();
             assertThat(processingPayment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
             assertThat(processingPayment.getVersion()).isEqualTo(initialPaymentVersion + 1);
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
+            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                    .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
             assertThat(readAvailableStock(productId)).isEqualTo(3L);
 
             var cancelledPaymentResponse = paymentService.markAsCancelled(orderId, paymentId);
 
             assertThat(cancelledPaymentResponse.status()).isEqualTo(PaymentStatus.CANCELLED);
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                    .isEqualTo(OrderStatus.PENDING_PAYMENT);
             assertThat(readAvailableStock(productId)).isEqualTo(5L);
             assertThat(paymentRepository.findByOrderId(orderId)).hasSize(1);
         } finally {
@@ -475,7 +483,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
             var cancelledPayment = paymentRepository.findById(paymentId).orElseThrow();
             assertThat(cancelledPayment.getStatus()).isEqualTo(PaymentStatus.CANCELLED);
             assertThat(cancelledPayment.getProviderRef()).isNull();
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                    .isEqualTo(OrderStatus.PENDING_PAYMENT);
             assertThat(readAvailableStock(productId)).isEqualTo(5L);
             assertThat(paymentRepository.findByOrderId(orderId)).hasSize(1);
         } finally {
@@ -542,7 +551,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
         var processingPayment = paymentRepository.findById(paymentId).orElseThrow();
         assertThat(processingPayment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
         assertThat(processingPayment.getProviderRef()).isNull();
-        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
         assertThat(readAvailableStock(productId)).isEqualTo(3L);
     }
 
@@ -581,7 +591,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
             assertThat(persistedPayment.getFailureCode()).isNull();
             assertThat(persistedPayment.getFailureMessage()).isNull();
             assertThat(persistedPayment.getProviderRef()).isNull();
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                    .isEqualTo(OrderStatus.PENDING_PAYMENT);
             assertThat(readAvailableStock(productId)).isEqualTo(5L);
             assertThat(paymentRepository.findByOrderId(orderId)).hasSize(1);
         } finally {
@@ -671,7 +682,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
             assertThat(persistedPayment.getFailureCode()).isEqualTo(402);
             assertThat(persistedPayment.getFailureMessage()).isEqualTo("Declined");
             assertThat(persistedPayment.getProviderRef()).isNull();
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                    .isEqualTo(OrderStatus.PENDING_PAYMENT);
             assertThat(readAvailableStock(productId)).isEqualTo(5L);
             assertThat(paymentRepository.findByOrderId(orderId)).hasSize(1);
         } finally {
@@ -716,7 +728,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
             assertThat(persistedPayment.getFailureCode()).isEqualTo(402);
             assertThat(persistedPayment.getFailureMessage()).isEqualTo("Declined");
             assertThat(persistedPayment.getProviderRef()).isNull();
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                    .isEqualTo(OrderStatus.PENDING_PAYMENT);
             assertThat(readAvailableStock(productId)).isEqualTo(5L);
             assertThat(paymentRepository.findByOrderId(orderId)).hasSize(1);
         } finally {
@@ -739,7 +752,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
             entityManager.flush();
             entityManager.clear();
             assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.FAILED);
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                    .isEqualTo(OrderStatus.PENDING_PAYMENT);
             assertThat(readAvailableStock(productId)).isEqualTo(5L);
             throw new IllegalStateException("Caller failed.");
         })).isInstanceOf(IllegalStateException.class).hasMessage("Caller failed.");
@@ -748,7 +762,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
         assertThat(processingPayment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
         assertThat(processingPayment.getFailureCode()).isNull();
         assertThat(processingPayment.getFailureMessage()).isNull();
-        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
         assertThat(readAvailableStock(productId)).isEqualTo(3L);
     }
 
@@ -768,7 +783,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
         assertThat(processingPayment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
         assertThat(processingPayment.getFailureCode()).isNull();
         assertThat(processingPayment.getFailureMessage()).isNull();
-        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
         assertThat(productRepository.findById(productId)).isEmpty();
     }
 
@@ -787,7 +803,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
         assertThat(processingPayment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
         assertThat(processingPayment.getFailureCode()).isNull();
         assertThat(processingPayment.getFailureMessage()).isNull();
-        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
         assertThat(readAvailableStock(productId)).isEqualTo(3L);
     }
 

@@ -46,6 +46,8 @@ import com.orders.messages.orders_demo.app.order.api.OrderResponse;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.api.ProductInternalApi;
 
 import jakarta.persistence.OptimisticLockException;
@@ -193,7 +195,8 @@ class PaymentAttemptTransitionServiceTest {
         when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(processingPaymentAttempt));
         mockPaymentRepositorySave();
 
-        var succeededPaymentResponse = paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF);
+        var succeededPaymentResponse = paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId,
+                DEFAULT_PROVIDER_REF);
 
         InOrder successSequence = inOrder(orderInternalApi, paymentAttemptRepository);
         successSequence.verify(orderInternalApi).markAsPaid(orderId);
@@ -464,7 +467,8 @@ class PaymentAttemptTransitionServiceTest {
                 .thenReturn(Optional.of(failedPaymentAttempt));
 
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
-                () -> paymentAttemptTransitionService.markAsFailed(orderId, failedPaymentAttempt.getId(), repeatedFailureCode,
+                () -> paymentAttemptTransitionService.markAsFailed(orderId, failedPaymentAttempt.getId(),
+                        repeatedFailureCode,
                         repeatedFailureMessage));
 
         assertEquals("Failed payment has different failure details.", invalidPaymentStateException.getMessage());
@@ -565,7 +569,8 @@ class PaymentAttemptTransitionServiceTest {
         doThrow(stalePaymentFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
         when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
 
-        var recoveredSuccessResponse = paymentAttemptTransitionService.markAsSucceeded(orderId, committedPayment.getId(),
+        var recoveredSuccessResponse = paymentAttemptTransitionService.markAsSucceeded(orderId,
+                committedPayment.getId(),
                 DEFAULT_PROVIDER_REF);
 
         assertEquals(committedPayment.getId(), recoveredSuccessResponse.id());
@@ -586,7 +591,8 @@ class PaymentAttemptTransitionServiceTest {
                 .execute(any());
         when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
 
-        var recoveredSuccessResponse = paymentAttemptTransitionService.markAsSucceeded(orderId, committedPayment.getId(),
+        var recoveredSuccessResponse = paymentAttemptTransitionService.markAsSucceeded(orderId,
+                committedPayment.getId(),
                 DEFAULT_PROVIDER_REF);
 
         assertEquals(committedPayment.getId(), recoveredSuccessResponse.id());
@@ -603,7 +609,8 @@ class PaymentAttemptTransitionServiceTest {
         doThrow(stalePaymentFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
         when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
 
-        var recoveredFailureResponse = paymentAttemptTransitionService.markAsFailed(orderId, committedPayment.getId(), 402,
+        var recoveredFailureResponse = paymentAttemptTransitionService.markAsFailed(orderId, committedPayment.getId(),
+                402,
                 "Declined");
 
         assertEquals(committedPayment.getId(), recoveredFailureResponse.id());
@@ -623,7 +630,8 @@ class PaymentAttemptTransitionServiceTest {
         doThrow(changedOrderFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
         when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
 
-        var recoveredFailureResponse = paymentAttemptTransitionService.markAsFailed(orderId, committedPayment.getId(), 402,
+        var recoveredFailureResponse = paymentAttemptTransitionService.markAsFailed(orderId, committedPayment.getId(),
+                402,
                 "Declined");
 
         assertEquals(committedPayment.getId(), recoveredFailureResponse.id());
@@ -641,7 +649,8 @@ class PaymentAttemptTransitionServiceTest {
         when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
 
         var actualFailure = assertThrows(OptimisticLockException.class,
-                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, committedPayment.getId(), DEFAULT_PROVIDER_REF));
+                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, committedPayment.getId(),
+                        DEFAULT_PROVIDER_REF));
 
         assertSame(stalePaymentFailure, actualFailure);
         verify(transactionTemplate, times(2)).execute(any());
@@ -678,7 +687,8 @@ class PaymentAttemptTransitionServiceTest {
         when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
 
         var actualFailure = assertThrows(OptimisticLockException.class,
-                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, committedPayment.getId(), DEFAULT_PROVIDER_REF));
+                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, committedPayment.getId(),
+                        DEFAULT_PROVIDER_REF));
 
         assertSame(stalePaymentFailure, actualFailure);
         verifyNoInteractions(orderInternalApi, productInternalApi);

@@ -1,6 +1,6 @@
 package com.orders.messages.orders_demo.app.payment.api;
 
-import com.orders.messages.orders_demo.app.payment.internal.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;

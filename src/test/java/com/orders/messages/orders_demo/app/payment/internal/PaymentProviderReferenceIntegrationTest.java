@@ -45,6 +45,8 @@ import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentSucceededRequest;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
@@ -245,7 +247,8 @@ class PaymentProviderReferenceIntegrationTest extends PostgresContainer {
                 secondPaymentId, secondPaymentBeforeRequests.getVersion());
         var initialPaymentTimestamps = Map.of(firstPaymentId, firstPaymentBeforeRequests.getUpdatedAt(),
                 secondPaymentId, secondPaymentBeforeRequests.getUpdatedAt());
-        var initialOrderVersions = Map.of(firstOrderId, orderRepository.findById(firstOrderId).orElseThrow().getVersion(),
+        var initialOrderVersions = Map.of(firstOrderId,
+                orderRepository.findById(firstOrderId).orElseThrow().getVersion(),
                 secondOrderId, orderRepository.findById(secondOrderId).orElseThrow().getVersion());
         var referenceCheckBarrier = new CyclicBarrier(2);
         var paymentExecutor = Executors.newFixedThreadPool(2);
@@ -297,7 +300,8 @@ class PaymentProviderReferenceIntegrationTest extends PostgresContainer {
                     .filter(payment -> payment.getStatus() == PaymentStatus.PROCESSING).findFirst().orElseThrow();
             assertThat(successJson.path("id").asText()).isEqualTo(succeededPayment.getId().toString());
             assertThat(succeededPayment.getProviderRef()).isEqualTo(providerReference);
-            assertThat(succeededPayment.getVersion()).isEqualTo(initialPaymentVersions.get(succeededPayment.getId()) + 1);
+            assertThat(succeededPayment.getVersion())
+                    .isEqualTo(initialPaymentVersions.get(succeededPayment.getId()) + 1);
             assertThat(rejectedPayment.getProviderRef()).isNull();
             assertThat(rejectedPayment.getVersion()).isEqualTo(initialPaymentVersions.get(rejectedPayment.getId()));
             assertThat(rejectedPayment.getUpdatedAt()).isEqualTo(initialPaymentTimestamps.get(rejectedPayment.getId()));
@@ -342,7 +346,8 @@ class PaymentProviderReferenceIntegrationTest extends PostgresContainer {
         }
     }
 
-    private ResultActions notifySuccessfulPayment(UUID orderId, UUID paymentId, String providerReference) throws Exception {
+    private ResultActions notifySuccessfulPayment(UUID orderId, UUID paymentId, String providerReference)
+            throws Exception {
         var paymentSucceededRequest = new PaymentSucceededRequest(providerReference);
         return mockMvc.perform(patch(paymentSuccessPath(orderId, paymentId))
                 .contentType(MediaType.APPLICATION_JSON)

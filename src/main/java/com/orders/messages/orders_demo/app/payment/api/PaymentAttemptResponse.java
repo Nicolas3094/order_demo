@@ -4,8 +4,8 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
-import com.orders.messages.orders_demo.app.payment.internal.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
 public record PaymentAttemptResponse(
         UUID id,

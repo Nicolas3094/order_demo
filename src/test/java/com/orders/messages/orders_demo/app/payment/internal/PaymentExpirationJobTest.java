@@ -22,6 +22,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptExpirationService;
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentExpirationJob;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.annotation.Scheduled;
 
@@ -66,7 +69,8 @@ class PaymentExpirationJobTest {
                 .thenReturn(List.of(firstPaymentId));
         when(paymentRepository.findDuePaymentIds(PaymentStatus.CREATED, deadline, firstPaymentId, PageRequest.of(0, 1)))
                 .thenReturn(List.of(secondPaymentId));
-        when(paymentRepository.findDuePaymentIds(PaymentStatus.CREATED, deadline, secondPaymentId, PageRequest.of(0, 1)))
+        when(paymentRepository.findDuePaymentIds(PaymentStatus.CREATED, deadline, secondPaymentId,
+                PageRequest.of(0, 1)))
                 .thenReturn(List.of());
         var paymentExpirationJob = new PaymentExpirationJob(paymentRepository, paymentAttemptExpirationService,
                 transactionManager, Clock.fixed(evaluationTime, ZoneOffset.UTC), 1);

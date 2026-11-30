@@ -43,6 +43,12 @@ import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderGateway;
+import com.orders.messages.orders_demo.app.payment.internal.reconciliation.PaymentProviderOutcome;
+import com.orders.messages.orders_demo.app.payment.internal.reconciliation.PaymentProviderResult;
+import com.orders.messages.orders_demo.app.payment.internal.reconciliation.PaymentReconciliationJob;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
@@ -110,7 +116,8 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
     @AfterEach
     void cleanUp() {
         transactionTemplate.executeWithoutResult(status -> {
-            orderIds.forEach(savedOrderId -> paymentRepository.deleteAll(paymentRepository.findByOrderId(savedOrderId)));
+            orderIds.forEach(
+                    savedOrderId -> paymentRepository.deleteAll(paymentRepository.findByOrderId(savedOrderId)));
             paymentRepository.flush();
             orderIds.forEach(orderRepository::deleteById);
             orderRepository.flush();
@@ -246,7 +253,8 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
         paymentReconciliationJob.reconcileProcessingPayments();
 
         assertPaymentOrderAndStock(PaymentStatus.FAILED, OrderStatus.PENDING_PAYMENT, 25L);
-        assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion()).isEqualTo(initialPaymentVersion + 1);
+        assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion())
+                .isEqualTo(initialPaymentVersion + 1);
         verify(paymentProviderGateway).lookupPayment(PaymentProvider.STRIPE,
                 originalCreatePaymentRequest.idempotencyKey(), null);
     }
@@ -311,14 +319,17 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
         var reconciliationExecutor = Executors.newFixedThreadPool(2);
 
         try {
-            var firstReconciliationFuture = reconciliationExecutor.submit(paymentReconciliationJob::reconcileProcessingPayments);
-            var secondReconciliationFuture = reconciliationExecutor.submit(paymentReconciliationJob::reconcileProcessingPayments);
+            var firstReconciliationFuture = reconciliationExecutor
+                    .submit(paymentReconciliationJob::reconcileProcessingPayments);
+            var secondReconciliationFuture = reconciliationExecutor
+                    .submit(paymentReconciliationJob::reconcileProcessingPayments);
 
             firstReconciliationFuture.get(20, TimeUnit.SECONDS);
             secondReconciliationFuture.get(20, TimeUnit.SECONDS);
 
             assertPaymentOrderAndStock(PaymentStatus.FAILED, OrderStatus.PENDING_PAYMENT, 25L);
-            assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion()).isEqualTo(initialPaymentVersion + 1);
+            assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion())
+                    .isEqualTo(initialPaymentVersion + 1);
         } finally {
             reconciliationExecutor.shutdownNow();
             assertThat(reconciliationExecutor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
@@ -379,7 +390,8 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
 
     @ParameterizedTest
     @MethodSource("invalidProviderResults")
-    void shouldKeepReservationWhenProviderReturnsIncompleteOrInvalidDetails(PaymentProviderResult invalidProviderResult) {
+    void shouldKeepReservationWhenProviderReturnsIncompleteOrInvalidDetails(
+            PaymentProviderResult invalidProviderResult) {
         when(paymentProviderGateway.lookupPayment(any(), any(), any())).thenReturn(invalidProviderResult);
 
         paymentReconciliationJob.reconcileProcessingPayments();
@@ -472,8 +484,10 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
             var customer = customerRepository.saveAndFlush(
                     new CustomerEntity(UUID.randomUUID() + "@example.com", "Customer"));
             customerIds.add(customer.getId());
-            var orderItem = OrderItemEntity.builder().sku(productSku).unitPrice(new BigDecimal("100.00")).quantity(2L).build();
-            var savedOrder = orderRepository.saveAndFlush(OrderEntity.builder().customerId(customer.getId()).addItem(orderItem).build());
+            var orderItem = OrderItemEntity.builder().sku(productSku).unitPrice(new BigDecimal("100.00")).quantity(2L)
+                    .build();
+            var savedOrder = orderRepository
+                    .saveAndFlush(OrderEntity.builder().customerId(customer.getId()).addItem(orderItem).build());
             orderIds.add(savedOrder.getId());
             return savedOrder.getId();
         });

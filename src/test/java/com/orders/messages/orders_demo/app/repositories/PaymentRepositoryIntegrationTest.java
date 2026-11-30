@@ -14,6 +14,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+
 import org.springframework.transaction.annotation.Transactional;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
@@ -433,8 +435,10 @@ class PaymentRepositoryIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldRejectInsertingAnotherPaymentWithSameProviderAndProviderReference() {
-        paymentRepository.saveAndFlush(createPaymentWithProviderReference(PaymentProvider.STRIPE, "shared-provider-ref"));
-        var duplicateReferencePayment = createPaymentWithProviderReference(PaymentProvider.STRIPE, "shared-provider-ref");
+        paymentRepository
+                .saveAndFlush(createPaymentWithProviderReference(PaymentProvider.STRIPE, "shared-provider-ref"));
+        var duplicateReferencePayment = createPaymentWithProviderReference(PaymentProvider.STRIPE,
+                "shared-provider-ref");
 
         assertThatThrownBy(() -> paymentRepository.saveAndFlush(duplicateReferencePayment))
                 .isInstanceOf(DataIntegrityViolationException.class);
@@ -442,7 +446,8 @@ class PaymentRepositoryIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldRejectUpdatingAnotherPaymentToSameProviderAndProviderReference() {
-        paymentRepository.saveAndFlush(createPaymentWithProviderReference(PaymentProvider.STRIPE, "shared-provider-ref"));
+        paymentRepository
+                .saveAndFlush(createPaymentWithProviderReference(PaymentProvider.STRIPE, "shared-provider-ref"));
         var processingPayment = paymentRepository.saveAndFlush(createPaymentWithStatus(PaymentStatus.PROCESSING));
 
         processingPayment.markAsSucceeded("shared-provider-ref");
@@ -464,7 +469,8 @@ class PaymentRepositoryIntegrationTest extends PostgresContainer {
         assertThat(persistedPayments).hasSize(2);
         assertThat(persistedPayments).extracting(PaymentAttemptEntity::getProvider)
                 .containsExactlyInAnyOrder(PaymentProvider.STRIPE, PaymentProvider.PAYPAL);
-        assertThat(persistedPayments).extracting(PaymentAttemptEntity::getProviderRef).containsOnly("shared-provider-ref");
+        assertThat(persistedPayments).extracting(PaymentAttemptEntity::getProviderRef)
+                .containsOnly("shared-provider-ref");
     }
 
     @Test
@@ -476,7 +482,8 @@ class PaymentRepositoryIntegrationTest extends PostgresContainer {
         var persistedPayments = paymentRepository.findAllById(List.of(firstPayment.getId(), secondPayment.getId()));
 
         assertThat(persistedPayments).hasSize(2);
-        assertThat(persistedPayments).extracting(PaymentAttemptEntity::getProvider).containsOnly(PaymentProvider.STRIPE);
+        assertThat(persistedPayments).extracting(PaymentAttemptEntity::getProvider)
+                .containsOnly(PaymentProvider.STRIPE);
         assertThat(persistedPayments).allSatisfy(payment -> assertThat(payment.getProviderRef()).isNull());
     }
 
@@ -496,7 +503,8 @@ class PaymentRepositoryIntegrationTest extends PostgresContainer {
         assertThat(succeededPayment.getProviderRef()).isEqualTo("existing-provider-ref");
     }
 
-    private PaymentAttemptEntity createPaymentWithProviderReference(PaymentProvider provider, String providerReference) {
+    private PaymentAttemptEntity createPaymentWithProviderReference(PaymentProvider provider,
+            String providerReference) {
         return PaymentAttemptEntity.builder().orderId(UUID.randomUUID()).provider(provider)
                 .status(PaymentStatus.SUCCEEDED).providerRef(providerReference)
                 .amount(new BigDecimal("247.00")).idempotencyKey(UUID.randomUUID().toString()).build();

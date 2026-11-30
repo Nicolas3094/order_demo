@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.payment.internal;
+package com.orders.messages.orders_demo.app.payment.internal.reconciliation;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -17,6 +17,12 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderGateway;
 
 @Component
 public class PaymentReconciliationJob {
@@ -55,8 +61,7 @@ public class PaymentReconciliationJob {
         this.outcomeTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    @Scheduled(fixedDelayString = "${payments.reconciliation.fixed-delay:60000}",
-            initialDelayString = "${payments.reconciliation.initial-delay:60000}")
+    @Scheduled(fixedDelayString = "${payments.reconciliation.fixed-delay:60000}", initialDelayString = "${payments.reconciliation.initial-delay:60000}")
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void reconcileProcessingPayments() {
         PaymentProviderGateway gateway = providerGateway.getIfAvailable();
@@ -87,8 +92,8 @@ public class PaymentReconciliationJob {
     }
 
     private void reconcilePayment(UUID paymentId, Instant deadline, PaymentProviderGateway gateway) {
-        PaymentAttemptEntity paymentSnapshot = readTransaction.execute(status ->
-                paymentRepository.findById(paymentId).orElse(null));
+        PaymentAttemptEntity paymentSnapshot = readTransaction
+                .execute(status -> paymentRepository.findById(paymentId).orElse(null));
         if (paymentSnapshot == null || paymentSnapshot.getStatus() != PaymentStatus.PROCESSING
                 || paymentSnapshot.getUpdatedAt().isAfter(deadline)) {
             return;

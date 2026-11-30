@@ -67,7 +67,7 @@ import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
-import com.orders.messages.orders_demo.app.payment.internal.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
@@ -124,7 +124,8 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
     @AfterEach
     void cleanUp() {
         transactionTemplate.executeWithoutResult(transactionStatus -> {
-            orderIds.forEach(orderId -> paymentAttemptRepository.deleteAll(paymentAttemptRepository.findByOrderId(orderId)));
+            orderIds.forEach(
+                    orderId -> paymentAttemptRepository.deleteAll(paymentAttemptRepository.findByOrderId(orderId)));
             paymentAttemptRepository.flush();
             orderIds.forEach(orderRepository::deleteById);
             orderRepository.flush();
@@ -151,7 +152,8 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
                 .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(registerJson)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.emailVerified").value(false)).andReturn();
 
-        var accountResponse = objectMapper.readValue(registrationResult.getResponse().getContentAsString(), UserAccountResponse.class);
+        var accountResponse = objectMapper.readValue(registrationResult.getResponse().getContentAsString(),
+                UserAccountResponse.class);
         var account = trackAccount(accountResponse.id());
         var verificationEmail = awaitEmail();
         var storedToken = readVerificationToken(verificationEmail.rawToken());
@@ -167,15 +169,19 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
         var account = registerAccount();
         awaitEmail();
         var loginResponse = authService.login(new LoginRequest(account.getEmail(), PASSWORD));
-        var createOrderRequest = CreateOrderRequest.builder().customerId(account.getCustomerId()).currency(Currency.MXN).build();
+        var createOrderRequest = CreateOrderRequest.builder().customerId(account.getCustomerId()).currency(Currency.MXN)
+                .build();
         assertThat(loginResponse.emailVerified()).isFalse();
 
-        mockMvc.perform(get("/api/v1/products").header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken()))
+        mockMvc.perform(
+                get("/api/v1/products").header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken()))
                 .andExpect(status().isOk());
-        mockMvc.perform(post("/api/v1/orders").header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken())
+        mockMvc.perform(post("/api/v1/orders")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken())
                 .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(createOrderRequest)))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.message").value("Verify your email before creating orders or starting payments."));
+                .andExpect(
+                        jsonPath("$.message").value("Verify your email before creating orders or starting payments."));
 
         assertThat(orderRepository.findAll()).isEmpty();
         assertThat(userAccountRepository.findById(account.getId()).orElseThrow().isEmailVerified()).isFalse();
@@ -187,14 +193,17 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
         var verificationEmail = awaitEmail();
         var loginResponse = authService.login(new LoginRequest(account.getEmail(), PASSWORD));
 
-        performVerification(verificationEmail.rawToken()).andExpect(status().isNoContent()).andExpect(content().string(""));
+        performVerification(verificationEmail.rawToken()).andExpect(status().isNoContent())
+                .andExpect(content().string(""));
 
-        var createOrderRequest = CreateOrderRequest.builder().customerId(account.getCustomerId()).currency(Currency.MXN).build();
+        var createOrderRequest = CreateOrderRequest.builder().customerId(account.getCustomerId()).currency(Currency.MXN)
+                .build();
         var creationResult = mockMvc.perform(post("/api/v1/orders")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken())
                 .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(createOrderRequest)))
                 .andExpect(status().isCreated()).andReturn();
-        var createdOrder = objectMapper.readValue(creationResult.getResponse().getContentAsString(), OrderResponse.class);
+        var createdOrder = objectMapper.readValue(creationResult.getResponse().getContentAsString(),
+                OrderResponse.class);
         orderIds.add(createdOrder.id());
         var confirmedAccount = userAccountRepository.findById(account.getId()).orElseThrow();
         assertThat(confirmedAccount.isEmailVerified()).isTrue();
@@ -210,7 +219,8 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
         var loginResponse = authService.login(new LoginRequest(account.getEmail(), PASSWORD));
         UUID orderId = persistOrderWithProduct(account.getCustomerId());
         UUID productId = productIds.getFirst();
-        var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, UUID.randomUUID().toString());
+        var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE,
+                UUID.randomUUID().toString());
 
         mockMvc.perform(post("/api/v1/orders/{orderId}/payments", orderId)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken())
@@ -323,7 +333,8 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
         mockMvc.perform(post(RESEND_PATH).header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken()))
                 .andExpect(status().isAccepted());
 
-        verify(emailVerificationEmailSender, times(1)).sendEmailVerification(anyString(), anyString(), any(Instant.class));
+        verify(emailVerificationEmailSender, times(1)).sendEmailVerification(anyString(), anyString(),
+                any(Instant.class));
         assertThat(emailVerificationTokenRepository.findAll()).isEmpty();
     }
 
@@ -381,7 +392,8 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
         });
 
         mockMvc.perform(post("/api/v1/auth/reset-password").contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(new ResetPasswordRequest(verificationEmail.rawToken(), "new-secure-password"))))
+                .content(objectMapper.writeValueAsString(
+                        new ResetPasswordRequest(verificationEmail.rawToken(), "new-secure-password"))))
                 .andExpect(status().isBadRequest());
         performVerification(resetRawToken).andExpect(status().isBadRequest());
 
@@ -408,7 +420,8 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
         try {
             var firstConfirmation = verificationExecutor.submit(() -> tryVerification(verificationEmail.rawToken()));
             var secondConfirmation = verificationExecutor.submit(() -> tryVerification(verificationEmail.rawToken()));
-            assertThat(List.of(firstConfirmation.get(20, TimeUnit.SECONDS), secondConfirmation.get(20, TimeUnit.SECONDS)))
+            assertThat(
+                    List.of(firstConfirmation.get(20, TimeUnit.SECONDS), secondConfirmation.get(20, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder(true, false);
         } finally {
             verificationExecutor.shutdownNow();
@@ -428,7 +441,8 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
     }
 
     private UserAccountEntity registerAccount() {
-        var accountResponse = authService.register(new RegisterRequest(UUID.randomUUID() + "@example.com", PASSWORD, "Test Customer"));
+        var accountResponse = authService
+                .register(new RegisterRequest(UUID.randomUUID() + "@example.com", PASSWORD, "Test Customer"));
         return trackAccount(accountResponse.id());
     }
 
@@ -459,18 +473,22 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
     }
 
     private String calculateSha256Hash(String rawToken) throws Exception {
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(StandardCharsets.UTF_8)));
+        return HexFormat.of()
+                .formatHex(MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(StandardCharsets.UTF_8)));
     }
 
     private UUID persistOrderWithProduct(UUID customerId) {
         return transactionTemplate.execute(transactionStatus -> {
             String sku = "SKU-" + UUID.randomUUID();
             var product = productRepository.saveAndFlush(ProductEntity.builder().sku(sku).name("Test Product")
-                    .description("Description").price(new BigDecimal("10.00")).quantity(5L).currency(Currency.MXN).active(true).build());
+                    .description("Description").price(new BigDecimal("10.00")).quantity(5L).currency(Currency.MXN)
+                    .active(true).build());
             productIds.add(product.getId());
             var order = orderRepository.saveAndFlush(OrderEntity.builder().customerId(customerId).currency(Currency.MXN)
-                    .addItem(OrderItemEntity.builder().sku(sku).description("Description").unitPrice(new BigDecimal("10.00"))
-                            .quantity(2L).build()).build());
+                    .addItem(OrderItemEntity.builder().sku(sku).description("Description")
+                            .unitPrice(new BigDecimal("10.00"))
+                            .quantity(2L).build())
+                    .build());
             orderIds.add(order.getId());
             return order.getId();
         });

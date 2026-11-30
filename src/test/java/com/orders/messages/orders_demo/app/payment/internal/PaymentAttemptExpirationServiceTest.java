@@ -27,6 +27,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.order.api.OrderItemResponse;
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptExpirationService;
 import com.orders.messages.orders_demo.app.product.api.ProductInternalApi;
 import com.orders.messages.orders_demo.app.product.internal.exceptions.ProductNotFoundException;
 
@@ -147,7 +148,8 @@ class PaymentAttemptExpirationServiceTest {
         ReflectionTestUtils.setField(createdPaymentAttempt, "createdAt", TEST_NOW.minusSeconds(900));
         when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(createdPaymentAttempt));
 
-        boolean expired = paymentAttemptExpirationService.expirePaymentAttemptIfDue(paymentId, TEST_NOW.minusSeconds(1));
+        boolean expired = paymentAttemptExpirationService.expirePaymentAttemptIfDue(paymentId,
+                TEST_NOW.minusSeconds(1));
 
         assertEquals(false, expired);
         verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));

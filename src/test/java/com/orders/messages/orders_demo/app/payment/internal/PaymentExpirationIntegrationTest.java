@@ -39,6 +39,9 @@ import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptExpirationService;
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.orders.messages.orders_demo.app.product.internal.exceptions.ProductNotFoundException;
@@ -96,7 +99,8 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
     @AfterEach
     void cleanUp() {
         transactionTemplate.executeWithoutResult(status -> {
-            orderIds.forEach(savedOrderId -> paymentRepository.deleteAll(paymentRepository.findByOrderId(savedOrderId)));
+            orderIds.forEach(
+                    savedOrderId -> paymentRepository.deleteAll(paymentRepository.findByOrderId(savedOrderId)));
             paymentRepository.flush();
             orderIds.forEach(orderRepository::deleteById);
             orderRepository.flush();
@@ -129,7 +133,8 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
 
         assertThat(expired).isTrue();
         assertPaymentOrderAndStock(PaymentStatus.CANCELLED, OrderStatus.PENDING_PAYMENT, 5L);
-        assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion()).isEqualTo(initialPaymentVersion + 1);
+        assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion())
+                .isEqualTo(initialPaymentVersion + 1);
         assertThat(orderRepository.findById(orderId).orElseThrow().getVersion()).isEqualTo(initialOrderVersion + 1);
         assertThat(paymentRepository.findByOrderId(orderId)).hasSize(1);
         assertThatThrownBy(() -> paymentService.startProcessing(orderId, paymentId))
@@ -168,7 +173,8 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
         setCreatedAt(paymentId, EVALUATION_TIME.minus(Duration.ofHours(1)));
         transactionTemplate.executeWithoutResult(status -> entityManager.createNativeQuery(
                 "UPDATE payment_attempt SET provider_ref = :providerRef WHERE id = :paymentId")
-                .setParameter("providerRef", "known-provider-operation").setParameter("paymentId", paymentId).executeUpdate());
+                .setParameter("providerRef", "known-provider-operation").setParameter("paymentId", paymentId)
+                .executeUpdate());
 
         boolean expired = paymentAttemptExpirationService.expirePaymentAttemptIfDue(paymentId, EVALUATION_TIME);
 
@@ -230,13 +236,16 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
     void shouldExpireOnlyOnceWhenExpirationIsRepeated() {
         setCreatedAt(paymentId, EVALUATION_TIME.minus(PAYMENT_LIFETIME));
 
-        boolean firstExpirationApplied = paymentAttemptExpirationService.expirePaymentAttemptIfDue(paymentId, EVALUATION_TIME);
-        boolean repeatedExpirationApplied = paymentAttemptExpirationService.expirePaymentAttemptIfDue(paymentId, EVALUATION_TIME.plusSeconds(1));
+        boolean firstExpirationApplied = paymentAttemptExpirationService.expirePaymentAttemptIfDue(paymentId,
+                EVALUATION_TIME);
+        boolean repeatedExpirationApplied = paymentAttemptExpirationService.expirePaymentAttemptIfDue(paymentId,
+                EVALUATION_TIME.plusSeconds(1));
 
         assertThat(firstExpirationApplied).isTrue();
         assertThat(repeatedExpirationApplied).isFalse();
         assertPaymentOrderAndStock(PaymentStatus.CANCELLED, OrderStatus.PENDING_PAYMENT, 5L);
-        assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion()).isEqualTo(initialPaymentVersion + 1);
+        assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion())
+                .isEqualTo(initialPaymentVersion + 1);
         assertThat(orderRepository.findById(orderId).orElseThrow().getVersion()).isEqualTo(initialOrderVersion + 1);
     }
 
@@ -341,7 +350,8 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
 
         assertThat(processingPaymentResponse.status()).isEqualTo(PaymentStatus.PROCESSING);
         assertPaymentOrderAndStock(PaymentStatus.PROCESSING, OrderStatus.PAYMENT_IN_PROGRESS, 3L);
-        assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion()).isEqualTo(initialPaymentVersion + 1);
+        assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion())
+                .isEqualTo(initialPaymentVersion + 1);
     }
 
     @ParameterizedTest
@@ -376,7 +386,8 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
 
             assertThat(expirationFuture.get(20, TimeUnit.SECONDS)).isFalse();
             assertPaymentOrderAndStock(PaymentStatus.PROCESSING, OrderStatus.PAYMENT_IN_PROGRESS, 3L);
-            assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion()).isEqualTo(initialPaymentVersion + 1);
+            assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion())
+                    .isEqualTo(initialPaymentVersion + 1);
         } finally {
             processingCommitted.countDown();
             paymentExecutor.shutdownNow();
@@ -410,7 +421,8 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
             assertThat(processingFailure.getCause())
                     .isInstanceOfAny(OptimisticLockException.class, OptimisticLockingFailureException.class);
             assertPaymentOrderAndStock(PaymentStatus.CANCELLED, OrderStatus.PENDING_PAYMENT, 5L);
-            assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion()).isEqualTo(initialPaymentVersion + 1);
+            assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion())
+                    .isEqualTo(initialPaymentVersion + 1);
         } finally {
             expirationCommitted.countDown();
             paymentExecutor.shutdownNow();
@@ -471,8 +483,10 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
             var customer = customerRepository.saveAndFlush(
                     new CustomerEntity(UUID.randomUUID() + "@example.com", "Customer"));
             customerIds.add(customer.getId());
-            var orderItem = OrderItemEntity.builder().sku(productSku).unitPrice(new BigDecimal("100.00")).quantity(2L).build();
-            var savedOrder = orderRepository.saveAndFlush(OrderEntity.builder().customerId(customer.getId()).addItem(orderItem).build());
+            var orderItem = OrderItemEntity.builder().sku(productSku).unitPrice(new BigDecimal("100.00")).quantity(2L)
+                    .build();
+            var savedOrder = orderRepository
+                    .saveAndFlush(OrderEntity.builder().customerId(customer.getId()).addItem(orderItem).build());
             orderIds.add(savedOrder.getId());
             return savedOrder.getId();
         });

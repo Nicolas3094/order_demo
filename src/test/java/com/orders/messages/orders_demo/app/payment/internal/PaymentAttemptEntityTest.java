@@ -9,7 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
-
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
 
@@ -89,7 +89,8 @@ public class PaymentAttemptEntityTest {
     @ParameterizedTest
     @EnumSource(value = PaymentStatus.class, mode = EnumSource.Mode.EXCLUDE, names = "CREATED")
     void startProcessing_WhenStateIsInvalid_ShouldRejectWithoutChangingState(PaymentStatus initialStatus) {
-        var paymentAttempt = PaymentAttemptEntity.builder().orderId(DEFAULT_ORDER.getId()).status(initialStatus).build();
+        var paymentAttempt = PaymentAttemptEntity.builder().orderId(DEFAULT_ORDER.getId()).status(initialStatus)
+                .build();
 
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentAttempt.startProcessing());
@@ -112,7 +113,8 @@ public class PaymentAttemptEntityTest {
     @ParameterizedTest
     @EnumSource(value = PaymentStatus.class, mode = EnumSource.Mode.EXCLUDE, names = "PROCESSING")
     void markAsSucceeded_WhenStateIsInvalid_ShouldRejectWithoutChangingState(PaymentStatus initialStatus) {
-        var paymentAttempt = PaymentAttemptEntity.builder().orderId(DEFAULT_ORDER.getId()).status(initialStatus).build();
+        var paymentAttempt = PaymentAttemptEntity.builder().orderId(DEFAULT_ORDER.getId()).status(initialStatus)
+                .build();
 
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentAttempt.markAsSucceeded("success-ref"));
@@ -136,7 +138,8 @@ public class PaymentAttemptEntityTest {
     @ParameterizedTest
     @EnumSource(value = PaymentStatus.class, mode = EnumSource.Mode.EXCLUDE, names = "PROCESSING")
     void markAsFailed_WhenStateIsInvalid_ShouldRejectWithoutChangingState(PaymentStatus initialStatus) {
-        var paymentAttempt = PaymentAttemptEntity.builder().orderId(DEFAULT_ORDER.getId()).status(initialStatus).build();
+        var paymentAttempt = PaymentAttemptEntity.builder().orderId(DEFAULT_ORDER.getId()).status(initialStatus)
+                .build();
 
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentAttempt.markAsFailed(402, "Declined"));
@@ -148,7 +151,8 @@ public class PaymentAttemptEntityTest {
     @ParameterizedTest
     @EnumSource(value = PaymentStatus.class, names = { "CREATED", "PROCESSING" })
     void cancel_WhenStateIsValid_ShouldCancelPayment(PaymentStatus initialStatus) {
-        var paymentAttempt = PaymentAttemptEntity.builder().orderId(DEFAULT_ORDER.getId()).status(initialStatus).build();
+        var paymentAttempt = PaymentAttemptEntity.builder().orderId(DEFAULT_ORDER.getId()).status(initialStatus)
+                .build();
 
         paymentAttempt.cancel();
 
@@ -158,11 +162,13 @@ public class PaymentAttemptEntityTest {
     @ParameterizedTest
     @EnumSource(value = PaymentStatus.class, names = { "SUCCEEDED", "FAILED", "CANCELLED" })
     void cancel_WhenStateIsTerminal_ShouldRejectWithoutChangingState(PaymentStatus initialStatus) {
-        var paymentAttempt = PaymentAttemptEntity.builder().orderId(DEFAULT_ORDER.getId()).status(initialStatus).build();
+        var paymentAttempt = PaymentAttemptEntity.builder().orderId(DEFAULT_ORDER.getId()).status(initialStatus)
+                .build();
 
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class, paymentAttempt::cancel);
 
-        assertEquals("Only created or processing payments can be cancelled.", invalidPaymentStateException.getMessage());
+        assertEquals("Only created or processing payments can be cancelled.",
+                invalidPaymentStateException.getMessage());
         assertEquals(initialStatus, paymentAttempt.getStatus());
     }
 

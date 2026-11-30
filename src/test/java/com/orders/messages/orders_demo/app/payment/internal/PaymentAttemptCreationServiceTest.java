@@ -42,7 +42,9 @@ import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrde
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
+import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.product.api.ProductInternalApi;
 import com.orders.messages.orders_demo.app.product.internal.exceptions.InsufficientStockException;
 
@@ -354,7 +356,8 @@ class PaymentAttemptCreationServiceTest {
     }
 
     private DataIntegrityViolationException createConstraintFailure(String constraintName) {
-        var constraintViolation = new ConstraintViolationException("Duplicate key", new SQLException("Duplicate", "23505"),
+        var constraintViolation = new ConstraintViolationException("Duplicate key",
+                new SQLException("Duplicate", "23505"),
                 constraintName);
         return new DataIntegrityViolationException("Constraint violation", constraintViolation);
     }
@@ -362,10 +365,12 @@ class PaymentAttemptCreationServiceTest {
     private void assertExistingPaymentReturnedAfterTransactionFailure(RuntimeException creationFailure) {
         doThrow(creationFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
         var committedPayment = createPaymentAttemptWithStatusAndOrder(orderId, PaymentStatus.CREATED);
-        when(paymentAttemptRepository.findByIdempotencyKey(DEFAULT_IDEMPOTENCY_KEY)).thenReturn(Optional.of(committedPayment));
+        when(paymentAttemptRepository.findByIdempotencyKey(DEFAULT_IDEMPOTENCY_KEY))
+                .thenReturn(Optional.of(committedPayment));
         var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, DEFAULT_IDEMPOTENCY_KEY);
 
-        var recoveredPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest);
+        var recoveredPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest);
 
         assertEquals(committedPayment.getId(), recoveredPaymentResponse.id());
         assertEquals(orderId, recoveredPaymentResponse.orderId());

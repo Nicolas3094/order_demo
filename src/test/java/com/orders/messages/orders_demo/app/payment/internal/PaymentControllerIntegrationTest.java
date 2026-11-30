@@ -40,6 +40,7 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.internal.*;
 import com.orders.messages.orders_demo.app.payment.api.*;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
 @AutoConfigureMockMvc
 @Import(AdminHttpTestConfiguration.class)

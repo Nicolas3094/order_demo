@@ -35,6 +35,10 @@ import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptExpirationService;
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
+import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentExpirationJob;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
@@ -95,7 +99,8 @@ class PaymentExpirationJobIntegrationTest extends PostgresContainer {
     @AfterEach
     void cleanUp() {
         transactionTemplate.executeWithoutResult(status -> {
-            orderIds.forEach(savedOrderId -> paymentRepository.deleteAll(paymentRepository.findByOrderId(savedOrderId)));
+            orderIds.forEach(
+                    savedOrderId -> paymentRepository.deleteAll(paymentRepository.findByOrderId(savedOrderId)));
             paymentRepository.flush();
             orderIds.forEach(orderRepository::deleteById);
             orderRepository.flush();
@@ -188,7 +193,8 @@ class PaymentExpirationJobIntegrationTest extends PostgresContainer {
         paymentExpirationJob.expireDuePayments();
 
         assertPaymentOrderAndStock(PaymentStatus.CANCELLED, OrderStatus.PENDING_PAYMENT, 25L);
-        assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion()).isEqualTo(initialPaymentVersion + 1);
+        assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion())
+                .isEqualTo(initialPaymentVersion + 1);
         assertThat(orderRepository.findById(orderId).orElseThrow().getVersion()).isEqualTo(initialOrderVersion + 1);
     }
 
@@ -217,7 +223,8 @@ class PaymentExpirationJobIntegrationTest extends PostgresContainer {
             secondExpirationFuture.get(20, TimeUnit.SECONDS);
 
             assertPaymentOrderAndStock(PaymentStatus.CANCELLED, OrderStatus.PENDING_PAYMENT, 25L);
-            assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion()).isEqualTo(initialPaymentVersion + 1);
+            assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion())
+                    .isEqualTo(initialPaymentVersion + 1);
             assertThat(orderRepository.findById(orderId).orElseThrow().getVersion()).isEqualTo(initialOrderVersion + 1);
         } finally {
             expirationExecutor.shutdownNow();
@@ -256,7 +263,8 @@ class PaymentExpirationJobIntegrationTest extends PostgresContainer {
         try {
             expirationReadBarrier.await(10, TimeUnit.SECONDS);
         } catch (Exception barrierFailure) {
-            throw new IllegalStateException("Both executions must read the same payment before expiration.", barrierFailure);
+            throw new IllegalStateException("Both executions must read the same payment before expiration.",
+                    barrierFailure);
         }
     }
 
@@ -289,8 +297,10 @@ class PaymentExpirationJobIntegrationTest extends PostgresContainer {
             var customer = customerRepository.saveAndFlush(
                     new CustomerEntity(UUID.randomUUID() + "@example.com", "Customer"));
             customerIds.add(customer.getId());
-            var orderItem = OrderItemEntity.builder().sku(productSku).unitPrice(new BigDecimal("100.00")).quantity(2L).build();
-            var savedOrder = orderRepository.saveAndFlush(OrderEntity.builder().customerId(customer.getId()).addItem(orderItem).build());
+            var orderItem = OrderItemEntity.builder().sku(productSku).unitPrice(new BigDecimal("100.00")).quantity(2L)
+                    .build();
+            var savedOrder = orderRepository
+                    .saveAndFlush(OrderEntity.builder().customerId(customer.getId()).addItem(orderItem).build());
             orderIds.add(savedOrder.getId());
             return savedOrder.getId();
         });
