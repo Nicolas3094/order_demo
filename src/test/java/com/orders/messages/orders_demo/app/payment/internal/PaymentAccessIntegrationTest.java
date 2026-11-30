@@ -20,7 +20,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -38,10 +37,9 @@ import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
-import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
+import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentFailedRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentSucceededRequest;
-import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
@@ -74,7 +72,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Autowired
     private PaymentAttemptTransitionService paymentAttemptTransitionService;
     @Autowired
-    private PaymentAttemptCreationService paymentAttemptCreationService;
+    private PaymentAttemptService paymentAttemptService;
 
     private final List<UUID> accountIds = new ArrayList<>();
     private final List<UUID> customerIds = new ArrayList<>();
@@ -192,7 +190,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
         mockMvc.perform(get(BASE_PATH, orderId)
                 .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].id").value(paymentResponse.id().toString()));
+                .andExpect(jsonPath("$[0].id").value(paymentResponse.paymentAttemptId().toString()));
 
         assertThat(readCheckoutState(orderId)).isEqualTo(initialCheckoutState);
     }
@@ -216,7 +214,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
         mockMvc.perform(get(BASE_PATH, orderId)
                 .header(HttpHeaders.AUTHORIZATION, adminAuthorization))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].id").value(paymentResponse.id().toString()));
+                .andExpect(jsonPath("$[0].id").value(paymentResponse.paymentAttemptId().toString()));
 
         assertThat(readCheckoutState(orderId)).isEqualTo(initialCheckoutState);
     }
@@ -226,10 +224,10 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
         var paymentResponse = createPaymentForOwner();
         var initialCheckoutState = readCheckoutState(orderId);
 
-        mockMvc.perform(get(BASE_PATH + "/{paymentId}", orderId, paymentResponse.id())
+        mockMvc.perform(get(BASE_PATH + "/{paymentId}", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(paymentResponse.id().toString()));
+                .andExpect(jsonPath("$.id").value(paymentResponse.paymentAttemptId().toString()));
 
         assertThat(readCheckoutState(orderId)).isEqualTo(initialCheckoutState);
     }
@@ -239,7 +237,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
         var paymentResponse = createPaymentForOwner();
         var initialCheckoutState = readCheckoutState(orderId);
 
-        mockMvc.perform(get(BASE_PATH + "/{paymentId}", orderId, paymentResponse.id())
+        mockMvc.perform(get(BASE_PATH + "/{paymentId}", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, otherCustomerAuthorization))
                 .andExpect(status().isForbidden());
 
@@ -251,10 +249,10 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
         var paymentResponse = createPaymentForOwner();
         var initialCheckoutState = readCheckoutState(orderId);
 
-        mockMvc.perform(get(BASE_PATH + "/{paymentId}", orderId, paymentResponse.id())
+        mockMvc.perform(get(BASE_PATH + "/{paymentId}", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, adminAuthorization))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(paymentResponse.id().toString()));
+                .andExpect(jsonPath("$.id").value(paymentResponse.paymentAttemptId().toString()));
 
         assertThat(readCheckoutState(orderId)).isEqualTo(initialCheckoutState);
     }
@@ -268,7 +266,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
         var paymentResponse = createPaymentForOwner();
         var initialCheckoutState = readCheckoutState(orderId);
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/cancel", orderId, paymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/cancel", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, otherCustomerAuthorization))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.message").value(ACCESS_DENIED_MESSAGE));
@@ -280,13 +278,13 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     void shouldAllowOwnerCancellingPaymentAndRestoreReservedStock() throws Exception {
         var paymentResponse = createPaymentForOwner();
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/cancel", orderId, paymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/cancel", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
 
         transactionTemplate.executeWithoutResult(transactionStatus -> {
-            assertThat(paymentAttemptRepository.findById(paymentResponse.id()).orElseThrow().getStatus())
+            assertThat(paymentAttemptRepository.findById(paymentResponse.paymentAttemptId()).orElseThrow().getStatus())
                     .isEqualTo(PaymentStatus.CANCELLED);
             assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
                     .isEqualTo(OrderStatus.PENDING_PAYMENT);
@@ -300,13 +298,13 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     void shouldAllowAdministratorCancellingPaymentAndRestoreReservedStock() throws Exception {
         var paymentResponse = createPaymentForOwner();
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/cancel", orderId, paymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/cancel", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, adminAuthorization))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
 
         transactionTemplate.executeWithoutResult(transactionStatus -> {
-            assertThat(paymentAttemptRepository.findById(paymentResponse.id()).orElseThrow().getStatus())
+            assertThat(paymentAttemptRepository.findById(paymentResponse.paymentAttemptId()).orElseThrow().getStatus())
                     .isEqualTo(PaymentStatus.CANCELLED);
             assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
                     .isEqualTo(OrderStatus.PENDING_PAYMENT);
@@ -325,7 +323,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
         var paymentResponse = createPaymentForOwner();
         var initialCheckoutState = readCheckoutState(orderId);
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/processing", orderId, paymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/processing", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(status().isForbidden());
 
@@ -337,7 +335,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
         var paymentResponse = createPaymentForOwner();
         var initialCheckoutState = readCheckoutState(orderId);
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/processing", orderId, paymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/processing", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, otherCustomerAuthorization))
                 .andExpect(status().isForbidden());
 
@@ -348,13 +346,13 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     void shouldAllowAdministratorStartingProcessingWithRealToken() throws Exception {
         var paymentResponse = createPaymentForOwner();
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/processing", orderId, paymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/processing", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, adminAuthorization))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PROCESSING"));
 
         transactionTemplate.executeWithoutResult(transactionStatus -> {
-            assertThat(paymentAttemptRepository.findById(paymentResponse.id()).orElseThrow().getStatus())
+            assertThat(paymentAttemptRepository.findById(paymentResponse.paymentAttemptId()).orElseThrow().getStatus())
                     .isEqualTo(PaymentStatus.PROCESSING);
         });
     }
@@ -362,10 +360,10 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Test
     void shouldRejectOwnerMarkingPaymentSucceededWithRealToken() throws Exception {
         var paymentResponse = createPaymentForOwner();
-        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.id());
+        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.paymentAttemptId());
         var initialCheckoutState = readCheckoutState(orderId);
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/succeeded", orderId, paymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/succeeded", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, ownerAuthorization)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(new PaymentSucceededRequest("provider-" + UUID.randomUUID()))))
@@ -377,10 +375,10 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Test
     void shouldRejectAnotherCustomerMarkingPaymentSucceededWithRealToken() throws Exception {
         var paymentResponse = createPaymentForOwner();
-        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.id());
+        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.paymentAttemptId());
         var initialCheckoutState = readCheckoutState(orderId);
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/succeeded", orderId, paymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/succeeded", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, otherCustomerAuthorization)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(new PaymentSucceededRequest("provider-" + UUID.randomUUID()))))
@@ -392,9 +390,9 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Test
     void shouldAllowAdministratorMarkingPaymentSucceededWithRealToken() throws Exception {
         var paymentResponse = createPaymentForOwner();
-        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.id());
+        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.paymentAttemptId());
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/succeeded", orderId, paymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/succeeded", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, adminAuthorization)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(new PaymentSucceededRequest("provider-" + UUID.randomUUID()))))
@@ -402,7 +400,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
                 .andExpect(jsonPath("$.status").value("SUCCEEDED"));
 
         transactionTemplate.executeWithoutResult(transactionStatus -> {
-            assertThat(paymentAttemptRepository.findById(paymentResponse.id()).orElseThrow().getStatus())
+            assertThat(paymentAttemptRepository.findById(paymentResponse.paymentAttemptId()).orElseThrow().getStatus())
                     .isEqualTo(PaymentStatus.SUCCEEDED);
         });
     }
@@ -410,10 +408,10 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Test
     void shouldRejectOwnerMarkingPaymentFailedWithRealToken() throws Exception {
         var paymentResponse = createPaymentForOwner();
-        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.id());
+        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.paymentAttemptId());
         var initialCheckoutState = readCheckoutState(orderId);
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/failed", orderId, paymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/failed", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, ownerAuthorization)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(new PaymentFailedRequest(402, "Declined"))))
@@ -425,10 +423,10 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Test
     void shouldRejectAnotherCustomerMarkingPaymentFailedWithRealToken() throws Exception {
         var paymentResponse = createPaymentForOwner();
-        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.id());
+        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.paymentAttemptId());
         var initialCheckoutState = readCheckoutState(orderId);
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/failed", orderId, paymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/failed", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, otherCustomerAuthorization)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(new PaymentFailedRequest(402, "Declined"))))
@@ -440,9 +438,9 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Test
     void shouldAllowAdministratorMarkingPaymentFailedWithRealToken() throws Exception {
         var paymentResponse = createPaymentForOwner();
-        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.id());
+        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.paymentAttemptId());
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/failed", orderId, paymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/failed", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, adminAuthorization)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(new PaymentFailedRequest(402, "Declined"))))
@@ -450,7 +448,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
                 .andExpect(jsonPath("$.status").value("FAILED"));
 
         transactionTemplate.executeWithoutResult(transactionStatus -> {
-            assertThat(paymentAttemptRepository.findById(paymentResponse.id()).orElseThrow().getStatus())
+            assertThat(paymentAttemptRepository.findById(paymentResponse.paymentAttemptId()).orElseThrow().getStatus())
                     .isEqualTo(PaymentStatus.FAILED);
         });
     }
@@ -463,30 +461,30 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     void shouldRejectReadingAnotherOrdersPaymentUnderOwnedOrderPath() throws Exception {
         var ownerPaymentResponse = createPaymentForOwner();
         UUID anotherOrderId = persistOrderWithItems(otherCustomerAccount.getCustomerId());
-        var anotherPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(anotherOrderId,
-                createPaymentAttemptRequest());
+        var anotherPaymentResponse = paymentAttemptService.initializeCheckout(
+                anotherOrderId, createPaymentAttemptRequest());
         var initialOwnerCheckoutState = readCheckoutState(orderId);
         var initialOtherCheckoutState = readCheckoutState(anotherOrderId);
 
-        mockMvc.perform(get(BASE_PATH + "/{paymentId}", orderId, anotherPaymentResponse.id())
+        mockMvc.perform(get(BASE_PATH + "/{paymentId}", orderId, anotherPaymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(status().isNotFound());
 
         assertThat(readCheckoutState(orderId)).isEqualTo(initialOwnerCheckoutState);
         assertThat(readCheckoutState(anotherOrderId)).isEqualTo(initialOtherCheckoutState);
-        assertThat(paymentAttemptRepository.findById(ownerPaymentResponse.id())).isPresent();
+        assertThat(paymentAttemptRepository.findById(ownerPaymentResponse.paymentAttemptId())).isPresent();
     }
 
     @Test
     void shouldRejectCancellingAnotherOrdersPaymentUnderOwnedOrderPathWithoutRestoringStock() throws Exception {
         createPaymentForOwner();
         UUID anotherOrderId = persistOrderWithItems(otherCustomerAccount.getCustomerId());
-        var anotherPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(anotherOrderId,
+        var anotherPaymentResponse = paymentAttemptService.initializeCheckout(anotherOrderId,
                 createPaymentAttemptRequest());
         var initialOwnerCheckoutState = readCheckoutState(orderId);
         var initialOtherCheckoutState = readCheckoutState(anotherOrderId);
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/cancel", orderId, anotherPaymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/cancel", orderId, anotherPaymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(status().isNotFound());
 
@@ -502,7 +500,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
         });
         var initialCheckoutState = readCheckoutState(orderId);
 
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/cancel", orderId, paymentResponse.id())
+        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/cancel", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(status().isUnauthorized());
 
@@ -553,8 +551,8 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
         return new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, UUID.randomUUID().toString());
     }
 
-    private PaymentAttemptResponse createPaymentForOwner() {
-        return paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentAttemptRequest());
+    private PaymentCheckoutResponse createPaymentForOwner() {
+        return paymentAttemptService.initializeCheckout(orderId, createPaymentAttemptRequest());
     }
 
     private CheckoutState readCheckoutState(UUID persistedOrderId) {

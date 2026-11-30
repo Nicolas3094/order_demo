@@ -7,8 +7,13 @@ import org.springframework.stereotype.Service;
 
 import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
+import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
+import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
+import com.orders.messages.orders_demo.app.payment.internal.checkout.PaymentCheckoutService;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
+import com.stripe.exception.StripeException;
 
 /**
  * Provides payment queries and delegates creation and state transitions to their services.
@@ -20,6 +25,7 @@ public class PaymentAttemptService {
 
     private final PaymentAttemptRepository paymentAttemptRepository;
     private final OrderInternalApi orderInternalApi;
+    private final PaymentCheckoutService paymentCheckoutService;
 
     /**
      * Creates the facade for payment queries, creation, and state transitions.
@@ -31,9 +37,19 @@ public class PaymentAttemptService {
      */
     public PaymentAttemptService(
             PaymentAttemptRepository paymentAttemptRepository,
-            OrderInternalApi orderInternalApi) {
+            OrderInternalApi orderInternalApi,
+            PaymentCheckoutService paymentCheckoutService) {
         this.paymentAttemptRepository = paymentAttemptRepository;
         this.orderInternalApi = orderInternalApi;
+        this.paymentCheckoutService = paymentCheckoutService;
+    }
+
+    public PaymentCheckoutResponse initializeCheckout(UUID orderId, CreatePaymentAttemptRequest paymentRequest) {
+        try {
+            return paymentCheckoutService.createCheckout(orderId, paymentRequest);
+        } catch (StripeException e) {
+            throw new InvalidPaymentStateException("Uncertain stripe exception.");
+        }
     }
 
     /**

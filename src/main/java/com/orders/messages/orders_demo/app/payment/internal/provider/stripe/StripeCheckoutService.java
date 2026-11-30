@@ -46,6 +46,7 @@ public class StripeCheckoutService {
             throws StripeException {
         Objects.requireNonNull(stripeCheckoutRequest, "Checkout request is required.");
         Objects.requireNonNull(stripeCheckoutRequest.paymentAttemptId(), "Payment attempt ID is required.");
+
         validateReturnUrls();
 
         long amountInMinorUnits = stripeAmountConverter.toMinorUnits(

@@ -57,11 +57,12 @@ public class PaymentCheckoutService {
         Objects.requireNonNull(orderId, "Order ID is required.");
         Objects.requireNonNull(createPaymentRequest, "Payment request is required.");
 
-        if (createPaymentRequest.provider() != PaymentProvider.STRIPE) {
+        if (PaymentProvider.STRIPE != createPaymentRequest.provider()) {
             throw new InvalidPaymentStateException("Checkout is currently supported only for STRIPE.");
         }
 
         var paymentResponse = paymentCreationService.createPaymentAttempt(orderId, createPaymentRequest);
+
         var checkoutData = checkoutStateService.prepareCheckout(
                 orderId, paymentResponse.id(), createPaymentRequest.provider());
 

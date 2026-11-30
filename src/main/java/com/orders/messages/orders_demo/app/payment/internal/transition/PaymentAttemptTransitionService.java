@@ -260,6 +260,7 @@ public class PaymentAttemptTransitionService {
             Supplier<PaymentAttemptResponse> notification, Predicate<PaymentAttemptEntity> matchesNotification) {
         try {
             return transactionTemplate.execute(status -> notification.get());
+
         } catch (RuntimeException notificationFailure) {
             if (TransactionSynchronizationManager.isActualTransactionActive()
                     || !canRecoverPaymentNotification(notificationFailure)) {
