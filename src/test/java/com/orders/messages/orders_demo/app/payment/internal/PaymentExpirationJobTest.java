@@ -40,10 +40,10 @@ class PaymentExpirationJobTest {
     @ValueSource(ints = { 0, -1 })
     void shouldRejectNonPositiveBatchSize(int batchSize) {
         var paymentRepository = mock(PaymentAttemptRepository.class);
-        var paymentService = mock(PaymentAttemptService.class);
+        var paymentAttemptExpirationService = mock(PaymentAttemptExpirationService.class);
         var transactionManager = mock(PlatformTransactionManager.class);
 
-        assertThatThrownBy(() -> new PaymentExpirationJob(paymentRepository, paymentService,
+        assertThatThrownBy(() -> new PaymentExpirationJob(paymentRepository, paymentAttemptExpirationService,
                 transactionManager, Clock.systemUTC(), batchSize))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Payment expiration batch size must be positive.");
@@ -56,7 +56,7 @@ class PaymentExpirationJobTest {
         UUID firstPaymentId = UUID.randomUUID();
         UUID secondPaymentId = UUID.randomUUID();
         var paymentRepository = mock(PaymentAttemptRepository.class);
-        var paymentService = mock(PaymentAttemptService.class);
+        var paymentAttemptExpirationService = mock(PaymentAttemptExpirationService.class);
         var transactionManager = mock(PlatformTransactionManager.class);
         var firstTransactionStatus = mock(TransactionStatus.class);
         var secondTransactionStatus = mock(TransactionStatus.class);
@@ -68,13 +68,13 @@ class PaymentExpirationJobTest {
                 .thenReturn(List.of(secondPaymentId));
         when(paymentRepository.findDuePaymentIds(PaymentStatus.CREATED, deadline, secondPaymentId, PageRequest.of(0, 1)))
                 .thenReturn(List.of());
-        var paymentExpirationJob = new PaymentExpirationJob(paymentRepository, paymentService,
+        var paymentExpirationJob = new PaymentExpirationJob(paymentRepository, paymentAttemptExpirationService,
                 transactionManager, Clock.fixed(evaluationTime, ZoneOffset.UTC), 1);
 
         paymentExpirationJob.expireDuePayments();
 
-        verify(paymentService).expirePaymentAttemptIfDue(firstPaymentId, evaluationTime);
-        verify(paymentService).expirePaymentAttemptIfDue(secondPaymentId, evaluationTime);
+        verify(paymentAttemptExpirationService).expirePaymentAttemptIfDue(firstPaymentId, evaluationTime);
+        verify(paymentAttemptExpirationService).expirePaymentAttemptIfDue(secondPaymentId, evaluationTime);
         var transactionDefinitions = ArgumentCaptor.forClass(TransactionDefinition.class);
         verify(transactionManager, times(2)).getTransaction(transactionDefinitions.capture());
         assertThat(transactionDefinitions.getAllValues()).extracting(TransactionDefinition::getPropagationBehavior)

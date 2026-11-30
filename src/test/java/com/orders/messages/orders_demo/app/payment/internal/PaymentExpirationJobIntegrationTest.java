@@ -44,8 +44,10 @@ class PaymentExpirationJobIntegrationTest extends PostgresContainer {
     private static final Instant EVALUATION_TIME = Instant.parse("2030-01-01T12:00:00Z");
     private static final Duration PAYMENT_LIFETIME = Duration.ofMinutes(15);
 
-    @MockitoSpyBean
+    @Autowired
     private PaymentAttemptService paymentService;
+    @MockitoSpyBean
+    private PaymentAttemptExpirationService paymentAttemptExpirationService;
     @Autowired
     private PaymentExpirationJob paymentExpirationJob;
     @Autowired
@@ -162,12 +164,12 @@ class PaymentExpirationJobIntegrationTest extends PostgresContainer {
         UUID fourthPaymentId = persistAdditionalDuePayment();
         doAnswer(invocation -> {
             transactionTemplate.executeWithoutResult(status -> {
-                paymentService.expirePaymentAttemptIfDue(paymentId, EVALUATION_TIME.minusSeconds(1));
+                paymentAttemptExpirationService.expirePaymentAttemptIfDue(paymentId, EVALUATION_TIME.minusSeconds(1));
                 entityManager.flush();
                 throw new IllegalStateException("Expiration failed after restoring stock.");
             });
             return false;
-        }).when(paymentService).expirePaymentAttemptIfDue(eq(paymentId), eq(EVALUATION_TIME));
+        }).when(paymentAttemptExpirationService).expirePaymentAttemptIfDue(eq(paymentId), eq(EVALUATION_TIME));
 
         paymentExpirationJob.expireDuePayments();
 
@@ -204,7 +206,7 @@ class PaymentExpirationJobIntegrationTest extends PostgresContainer {
             } catch (Throwable unexpectedFailure) {
                 throw new IllegalStateException(unexpectedFailure);
             }
-        })).when(paymentService).expirePaymentAttemptIfDue(eq(paymentId), eq(EVALUATION_TIME));
+        })).when(paymentAttemptExpirationService).expirePaymentAttemptIfDue(eq(paymentId), eq(EVALUATION_TIME));
         var expirationExecutor = Executors.newFixedThreadPool(2);
 
         try {

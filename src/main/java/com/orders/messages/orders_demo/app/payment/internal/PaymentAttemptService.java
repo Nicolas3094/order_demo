@@ -1,49 +1,44 @@
 package com.orders.messages.orders_demo.app.payment.internal;
 
-import java.time.Instant;
-import java.time.Duration;
 import java.util.List;
-import java.util.Optional;
-import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 
 import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
-import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
-import com.orders.messages.orders_demo.app.product.api.ProductInternalApi;
-
-import jakarta.transaction.Transactional;
 
 /**
- * Coordinates local payment attempts, order transitions, and stock
- * reservations.
- * No external payment provider is called by this service.
+ * Provides payment queries and delegates creation and state transitions to their services.
+ * Creation and transition services own their transaction boundaries.
+ * No external payment provider is contacted by this facade.
  */
 @Service
 public class PaymentAttemptService {
 
-    private static final Duration PAYMENT_LIFETIME = Duration.ofMinutes(15);
-
     private final PaymentAttemptRepository paymentAttemptRepository;
     private final OrderInternalApi orderInternalApi;
-    private final ProductInternalApi productInternalApi;
     private final PaymentAttemptCreationService paymentAttemptCreationService;
     private final PaymentAttemptTransitionService paymentAttemptTransitionService;
 
+    /**
+     * Creates the facade for payment queries, creation, and state transitions.
+     *
+     * @param paymentAttemptRepository        payment queries
+     * @param orderInternalApi                order existence validation
+     * @param paymentAttemptCreationService   creation, stock reservation, and idempotency recovery
+     * @param paymentAttemptTransitionService payment transitions and notification recovery
+     */
     public PaymentAttemptService(
             PaymentAttemptRepository paymentAttemptRepository,
             OrderInternalApi orderInternalApi,
-            ProductInternalApi productInternalApi,
             PaymentAttemptCreationService paymentAttemptCreationService,
             PaymentAttemptTransitionService paymentAttemptTransitionService) {
         this.paymentAttemptRepository = paymentAttemptRepository;
         this.orderInternalApi = orderInternalApi;
-        this.productInternalApi = productInternalApi;
         this.paymentAttemptCreationService = paymentAttemptCreationService;
         this.paymentAttemptTransitionService = paymentAttemptTransitionService;
     }
@@ -75,68 +70,80 @@ public class PaymentAttemptService {
         return PaymentAttemptMapper.toResponse(findPaymentAttempt(orderId, paymentId));
     }
 
+    /**
+     * Delegates idempotent attempt creation and stock reservation to the creation service.
+     * That service owns the transaction and recovery after creation conflicts; this facade
+     * adds no transaction boundary or additional effects.
+     *
+     * @param orderId        order to pay
+     * @param paymentRequest provider and idempotency key
+     * @return the new attempt or an existing attempt for the same order and key
+     * @see PaymentAttemptCreationService#createPaymentAttempt(UUID, CreatePaymentAttemptRequest)
+     */
     public PaymentAttemptResponse createPaymentAttempt(UUID orderId, CreatePaymentAttemptRequest paymentRequest) {
         return paymentAttemptCreationService.createPaymentAttempt(orderId, paymentRequest);
     }
 
+    /**
+     * Delegates the transition from CREATED to PROCESSING to the transition service.
+     * That service validates the deadline, order, and customer within its transaction.
+     *
+     * @param orderId   expected owner order
+     * @param paymentId attempt to start
+     * @return the updated payment response
+     * @throws PaymentNotFoundException if the attempt is missing or belongs to another order
+     * @see PaymentAttemptTransitionService#startProcessing(UUID, UUID)
+     */
     public PaymentAttemptResponse startProcessing(UUID orderId, UUID paymentId) {
         return paymentAttemptTransitionService.startProcessing(orderId, paymentId);
     }
 
+    /**
+     * Delegates success recording and the order's paid transition.
+     * The transition service handles the transaction, reference validation, and recovery
+     * of equivalent concurrent notifications without repeating their effects.
+     *
+     * @param orderId     expected owner order
+     * @param paymentId   attempt receiving the success notification
+     * @param providerRef reference identifying the successful payment at the provider
+     * @return the successful payment response
+     * @throws PaymentNotFoundException if the attempt is missing or belongs to another order
+     * @see PaymentAttemptTransitionService#markAsSucceeded(UUID, UUID, String)
+     */
     public PaymentAttemptResponse markAsSucceeded(UUID orderId, UUID paymentId, String providerRef) {
         return paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, providerRef);
     }
 
+    /**
+     * Delegates failure recording, stock restoration, and the order's return to pending payment.
+     * The transition service applies these effects atomically and recognizes repeated
+     * notifications only when their recorded failure details match.
+     *
+     * @param orderId      expected owner order
+     * @param paymentId    attempt receiving the failure notification
+     * @param code         provider failure code
+     * @param errorMessage provider failure description
+     * @return the failed payment response
+     * @throws PaymentNotFoundException if the attempt is missing or belongs to another order
+     * @see PaymentAttemptTransitionService#markAsFailed(UUID, UUID, Integer, String)
+     */
     public PaymentAttemptResponse markAsFailed(UUID orderId, UUID paymentId, Integer code, String errorMessage) {
         return paymentAttemptTransitionService.markAsFailed(orderId, paymentId, code, errorMessage);
     }
 
+    /**
+     * Delegates local cancellation, stock restoration, and the order's return to pending payment.
+     * The transition service owns the transaction. This does not request or confirm
+     * cancellation of a charge at an external provider.
+     *
+     * @param orderId   expected owner order
+     * @param paymentId attempt to cancel
+     * @return the cancelled payment response
+     * @throws PaymentNotFoundException if the attempt is missing or belongs to another order
+     * @see PaymentAttemptTransitionService#markAsCancelled(UUID, UUID)
+     */
     public PaymentAttemptResponse markAsCancelled(UUID orderId, UUID paymentId) {
         return paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
-    }
-
-    /**
-     * Cancels a CREATED attempt without a provider reference when its 15-minute
-     * reservation deadline is reached, including the exact deadline instant.
-     * Restores stock and returns the order to {@code PENDING_PAYMENT} in one transaction.
-     *
-     * @param paymentId      attempt to evaluate
-     * @param evaluationTime shared evaluation instant supplied by the expiration job
-     * @return true if cancelled; false if missing, not CREATED, externally referenced, or not yet due
-     * @throws NullPointerException       if evaluationTime is null
-     * @throws InvalidOrderStateException if the order cannot return to pending payment
-     */
-    @Transactional
-    public boolean expirePaymentAttemptIfDue(UUID paymentId, Instant evaluationTime) {
-        Objects.requireNonNull(evaluationTime, "Evaluation time must not be null.");
-        Optional<PaymentAttemptEntity> paymentOpt = paymentAttemptRepository.findById(paymentId);
-        if (paymentOpt.isEmpty()) {
-            return false;
-        }
-
-        PaymentAttemptEntity payment = paymentOpt.get();
-        if (payment.getStatus() != PaymentStatus.CREATED || payment.getProviderRef() != null
-                || !hasReachedPaymentDeadline(payment, evaluationTime)) {
-            return false;
-        }
-
-        payment.cancel();
-        increaseStock(payment.getOrderId());
-        orderInternalApi.markAsPending(payment.getOrderId());
-        paymentAttemptRepository.save(payment);
-        return true;
-    }
-
-    /**
-     * Compares the evaluation time with creation time plus the payment lifetime.
-     * This helper checks time only; it does not validate state or provider references.
-     *
-     * @param payment        attempt providing the creation instant
-     * @param evaluationTime instant to compare with the deadline
-     * @return true when the evaluation time equals or follows the deadline
-     */
-    private boolean hasReachedPaymentDeadline(PaymentAttemptEntity payment, Instant evaluationTime) {
-        return !evaluationTime.isBefore(payment.getCreatedAt().plus(PAYMENT_LIFETIME));
     }
 
     /**
@@ -159,15 +166,4 @@ public class PaymentAttemptService {
         return paymentAttempt;
     }
 
-    /**
-     * Restores each order item's quantity through the product module.
-     * The caller supplies the transaction so partial restoration can be rolled back.
-     *
-     * @param orderId order whose reserved quantities are restored
-     */
-    private void increaseStock(UUID orderId) {
-        for (var orderItem : orderInternalApi.getAllOrderItemsFromOrder(orderId)) {
-            productInternalApi.increaseProductStock(orderItem.sku(), orderItem.quantity());
-        }
-    }
 }

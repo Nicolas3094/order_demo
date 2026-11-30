@@ -21,27 +21,28 @@ public class PaymentExpirationJob {
     private static final Duration PAYMENT_LIFETIME = Duration.ofMinutes(15);
 
     private final PaymentAttemptRepository paymentAttemptRepository;
-    private final PaymentAttemptService paymentAttemptService;
+    private final PaymentAttemptExpirationService paymentAttemptExpirationService;
     private final TransactionTemplate expirationTransaction;
     private final Clock clock;
     private final int batchSize;
 
     public PaymentExpirationJob(PaymentAttemptRepository paymentAttemptRepository,
-            PaymentAttemptService paymentAttemptService, PlatformTransactionManager transactionManager,
-            Clock clock, @Value("${payments.expiration.batch-size:100}") int batchSize) {
+            PaymentAttemptExpirationService paymentAttemptExpirationService,
+            PlatformTransactionManager transactionManager,
+            Clock clock,
+            @Value("${payments.expiration.batch-size:100}") int batchSize) {
         if (batchSize < 1) {
             throw new IllegalArgumentException("Payment expiration batch size must be positive.");
         }
         this.paymentAttemptRepository = paymentAttemptRepository;
-        this.paymentAttemptService = paymentAttemptService;
+        this.paymentAttemptExpirationService = paymentAttemptExpirationService;
         this.clock = clock;
         this.batchSize = batchSize;
         this.expirationTransaction = new TransactionTemplate(transactionManager);
         this.expirationTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    @Scheduled(fixedDelayString = "${payments.expiration.fixed-delay:60000}",
-            initialDelayString = "${payments.expiration.initial-delay:60000}")
+    @Scheduled(fixedDelayString = "${payments.expiration.fixed-delay:60000}", initialDelayString = "${payments.expiration.initial-delay:60000}")
     public void expireDuePayments() {
         Instant evaluationTime = clock.instant();
         Instant deadline = evaluationTime.minus(PAYMENT_LIFETIME);
@@ -56,8 +57,9 @@ public class PaymentExpirationJob {
 
             for (UUID paymentId : duePaymentIds) {
                 try {
-                    expirationTransaction.executeWithoutResult(status ->
-                            paymentAttemptService.expirePaymentAttemptIfDue(paymentId, evaluationTime));
+                    expirationTransaction.executeWithoutResult(
+                            status -> paymentAttemptExpirationService.expirePaymentAttemptIfDue(
+                                    paymentId, evaluationTime));
                 } catch (RuntimeException expirationFailure) {
                     logger.warn("Could not expire payment {}; it will be reconsidered on the next run.",
                             paymentId, expirationFailure);
