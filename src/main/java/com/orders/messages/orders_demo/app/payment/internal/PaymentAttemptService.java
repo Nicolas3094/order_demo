@@ -16,9 +16,10 @@ import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNo
 import com.stripe.exception.StripeException;
 
 /**
- * Provides payment queries and delegates creation and state transitions to their services.
- * Creation and transition services own their transaction boundaries.
- * No external payment provider is contacted by this facade.
+ * Provides payment attempt queries and delegates checkout initialization to
+ * {@link PaymentCheckoutService}. Checkout may contact Stripe; its coordinator owns
+ * the local transaction boundaries and performs the remote request outside them.
+ * Callers are responsible for authorization and email verification where required.
  */
 @Service
 public class PaymentAttemptService {
@@ -28,12 +29,11 @@ public class PaymentAttemptService {
     private final PaymentCheckoutService paymentCheckoutService;
 
     /**
-     * Creates the facade for payment queries, creation, and state transitions.
+     * Creates the service for payment queries and checkout initialization.
      *
-     * @param paymentAttemptRepository        payment queries
-     * @param orderInternalApi                order existence validation
-     * @param paymentAttemptCreationService   creation, stock reservation, and idempotency recovery
-     * @param paymentAttemptTransitionService payment transitions and notification recovery
+     * @param paymentAttemptRepository payment attempt queries
+     * @param orderInternalApi         order existence validation
+     * @param paymentCheckoutService   local payment preparation and provider checkout coordination
      */
     public PaymentAttemptService(
             PaymentAttemptRepository paymentAttemptRepository,
@@ -44,6 +44,23 @@ public class PaymentAttemptService {
         this.paymentCheckoutService = paymentCheckoutService;
     }
 
+    /**
+     * Creates or reuses a payment attempt and returns its persisted checkout association.
+     * The coordinator prepares the local payment, requests a Stripe session when needed,
+     * and stores the association before returning. This method adds no transaction boundary.
+     *
+     * <p>A provider error does not prove that no remote session was created. The current
+     * implementation translates Stripe failures into {@link InvalidPaymentStateException}
+     * without cancelling the local attempt or restoring stock.</p>
+     *
+     * @param orderId        order to pay; the caller must verify ownership and email verification
+     * @param paymentRequest provider and idempotency key used to create or reuse the attempt
+     * @return the persisted checkout identifier and URL for the payment attempt
+     * @throws InvalidPaymentStateException if the provider or payment state is incompatible,
+     *                                      or Stripe reports an error
+     * @throws IllegalStateException if checkout runs inside an existing database transaction
+     * @see PaymentCheckoutService#createCheckout(UUID, CreatePaymentAttemptRequest)
+     */
     public PaymentCheckoutResponse initializeCheckout(UUID orderId, CreatePaymentAttemptRequest paymentRequest) {
         try {
             return paymentCheckoutService.createCheckout(orderId, paymentRequest);
