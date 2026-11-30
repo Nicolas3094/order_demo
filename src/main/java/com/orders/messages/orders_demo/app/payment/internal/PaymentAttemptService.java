@@ -12,17 +12,14 @@ import java.util.UUID;
 import java.util.function.BiConsumer;
 
 import org.springframework.stereotype.Service;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.hibernate.exception.ConstraintViolationException;
 import jakarta.persistence.OptimisticLockException;
 
 import com.orders.messages.orders_demo.app.customer.api.CustomerInternalApi;
 import com.orders.messages.orders_demo.app.customer.api.CustomerResponse;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerStatus;
-import com.orders.messages.orders_demo.app.order.api.OrderData;
 import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
@@ -31,10 +28,14 @@ import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.product.api.ProductInternalApi;
-import com.orders.messages.orders_demo.app.product.internal.exceptions.InsufficientStockException;
 
 import jakarta.transaction.Transactional;
 
+/**
+ * Coordinates local payment attempts, order transitions, and stock
+ * reservations.
+ * No external payment provider is called by this service.
+ */
 @Service
 public class PaymentAttemptService {
 
@@ -45,25 +46,42 @@ public class PaymentAttemptService {
     private final CustomerInternalApi customerInternalApi;
     private final ProductInternalApi productInternalApi;
     private final TransactionTemplate transactionTemplate;
+    private final PaymentAttemptCreationService paymentAttemptCreationService;
     private final Clock clock;
 
-    public PaymentAttemptService(PaymentAttemptRepository paymentAttemptRepository,
-            OrderInternalApi orderInternalApi, CustomerInternalApi customerInternalApi,
-            ProductInternalApi productInternalApi, TransactionTemplate transactionTemplate, Clock clock) {
+    /**
+     * Creates the coordinator for local payment state, order state, and stock changes.
+     *
+     * @param paymentAttemptRepository payment persistence and idempotency lookups
+     * @param orderInternalApi         order validation, items, and state transitions
+     * @param customerInternalApi      customer lookup for payment eligibility
+     * @param productInternalApi       stock reservation and restoration operations
+     * @param transactionTemplate      transaction boundary for creation and notification recovery
+     * @param clock                    time source for payment deadlines
+     */
+    public PaymentAttemptService(
+            PaymentAttemptRepository paymentAttemptRepository,
+            OrderInternalApi orderInternalApi,
+            CustomerInternalApi customerInternalApi,
+            ProductInternalApi productInternalApi,
+            TransactionTemplate transactionTemplate,
+            Clock clock,
+            PaymentAttemptCreationService paymentAttemptCreationService) {
         this.paymentAttemptRepository = paymentAttemptRepository;
         this.orderInternalApi = orderInternalApi;
         this.customerInternalApi = customerInternalApi;
         this.productInternalApi = productInternalApi;
         this.transactionTemplate = transactionTemplate;
+        this.paymentAttemptCreationService = paymentAttemptCreationService;
         this.clock = clock;
     }
 
     /**
-     * Retrieves all payment attempts associated with the specified order.
+     * Returns all payment attempts for an existing order.
      *
-     * @param orderId the order identifier.
-     * @return a list containing all payment attempts for the order.
-     * @throws OrderNotFoundException if the order does not exist.
+     * @param orderId order whose attempts are requested
+     * @return the order's attempts, or an empty list when it has none
+     * @throws OrderNotFoundException if the order does not exist
      */
     public List<PaymentAttemptResponse> getAllPayments(UUID orderId) {
         orderInternalApi.validateOrderExists(orderId);
@@ -74,115 +92,32 @@ public class PaymentAttemptService {
     }
 
     /**
-     * Retrieves a payment attempt by its identifier and verifies that it belongs to
-     * the specified order.
+     * Returns an attempt only when it belongs to the requested order.
      *
-     * @param orderId   the order identifier.
-     * @param paymentId the payment attempt identifier.
-     * @return the requested payment attempt.
-     * @throws PaymentNotFoundException if the payment attempt does not exist or
-     *                                  does not belong to the specified order.
+     * @param orderId   expected owner order
+     * @param paymentId requested attempt
+     * @return the matching payment response
+     * @throws PaymentNotFoundException if the attempt is missing or belongs to another order
      */
     public PaymentAttemptResponse getPaymentAttempt(UUID orderId, UUID paymentId) {
         return PaymentAttemptMapper.toResponse(findPaymentAttempt(orderId, paymentId));
     }
 
-    /**
-     * Creates a new payment attempt for the specified order.
-     *
-     * <p>
-     * If a payment attempt with the same idempotency key already exists, the
-     * existing payment attempt is returned instead of creating a new one.
-     * </p>
-     *
-     * @param orderId        the order identifier.
-     * @param paymentRequest the payment attempt creation request.
-     * @return the newly created payment attempt, or the existing one with the same
-     *         idempotency key.
-     * @throws OrderNotFoundException       if the order does not exist.
-     * @throws InvalidPaymentStateException if the order can no longer receive
-     *                                      payment attempts.
-     */
     public PaymentAttemptResponse createPaymentAttempt(UUID orderId, CreatePaymentAttemptRequest paymentRequest) {
-        try {
-            return transactionTemplate.execute(status -> createPaymentInTransaction(orderId, paymentRequest));
-        } catch (RuntimeException creationFailure) {
-            // A caller-owned transaction cannot be recovered here: it must roll back as a
-            // whole.
-            if (TransactionSynchronizationManager.isActualTransactionActive()
-                    || !canRecoverPaymentCreation(creationFailure)) {
-                throw creationFailure;
-            }
-
-            // execute has already completed the rollback; this lookup starts a valid
-            // transaction.
-            return transactionTemplate.execute(status -> paymentAttemptRepository
-                    .findByIdempotencyKey(paymentRequest.idempotencyKey())
-                    .map(payment -> responseForExistingPayment(orderId, payment))
-                    .orElseThrow(() -> creationFailure));
-        }
-    }
-
-    private PaymentAttemptResponse createPaymentInTransaction(UUID orderId,
-            CreatePaymentAttemptRequest paymentRequest) {
-        Optional<PaymentAttemptEntity> paymentOpt = paymentAttemptRepository
-                .findByIdempotencyKey(paymentRequest.idempotencyKey());
-
-        if (paymentOpt.isPresent()) {
-            return responseForExistingPayment(orderId, paymentOpt.get());
-        }
-
-        OrderData orderData = orderInternalApi.getOrderDataForPayment(orderId);
-
-        validateCustomerCanStartPayment(orderData.customerId());
-
-        decreaseStock(orderId);
-
-        orderInternalApi.markAsPaymentInProgress(orderId);
-
-        return PaymentAttemptMapper.toResponse(paymentAttemptRepository
-                .save(PaymentAttemptMapper.toEntity(
-                        paymentRequest,
-                        orderData.amountTotal(),
-                        orderId)));
-    }
-
-    private PaymentAttemptResponse responseForExistingPayment(UUID orderId, PaymentAttemptEntity payment) {
-        if (!payment.getOrderId().equals(orderId)) {
-            throw new InvalidPaymentStateException("Requested order ID is not equal to payment's order.");
-        }
-        return PaymentAttemptMapper.toResponse(payment);
-    }
-
-    private boolean canRecoverPaymentCreation(RuntimeException creationFailure) {
-        if (creationFailure instanceof DataIntegrityViolationException) {
-            Throwable cause = creationFailure;
-            while (cause != null) {
-                if (cause instanceof ConstraintViolationException constraintViolation
-                        && "uk_idempotency_key".equals(constraintViolation.getConstraintName())) {
-                    return true;
-                }
-                cause = cause.getCause();
-            }
-            return false;
-        }
-        return creationFailure instanceof OptimisticLockingFailureException
-                || creationFailure instanceof OptimisticLockException
-                || creationFailure instanceof InsufficientStockException
-                || (creationFailure instanceof InvalidOrderStateException
-                        && !(creationFailure instanceof OrderNotFoundException));
+        return paymentAttemptCreationService.createPaymentAttempt(orderId, paymentRequest);
     }
 
     /**
-     * Marks a payment attempt as processing.
+     * Moves a CREATED attempt to PROCESSING within a transaction.
+     * Rejects an attempt at or beyond its 15-minute deadline, validates the order and
+     * customer, and delegates the state transition to the entity. No provider is contacted.
      *
-     * @param orderId   the order identifier.
-     * @param paymentId the payment attempt identifier.
-     * @return the updated payment attempt.
-     * @throws PaymentNotFoundException     if the payment attempt does not exist or
-     *                                      does not belong to the specified order.
-     * @throws InvalidPaymentStateException if the payment attempt cannot transition
-     *                                      to the processing state.
+     * @param orderId   expected owner order
+     * @param paymentId attempt to start
+     * @return the updated payment response
+     * @throws PaymentNotFoundException     if the attempt is missing or belongs to another order
+     * @throws InvalidPaymentStateException if the attempt is expired, is not CREATED, or the customer is blocked
+     * @throws InvalidOrderStateException   if the order cannot receive payment
      */
     @Transactional
     public PaymentAttemptResponse startProcessing(UUID orderId, UUID paymentId) {
@@ -203,17 +138,23 @@ public class PaymentAttemptService {
     }
 
     /**
-     * Marks a payment attempt as successful and updates the associated order as
-     * paid.
+     * Records success and marks the associated order as paid in one transaction.
+     * An identical notification for an already successful attempt returns its existing
+     * response. A different reference, an invalid state, or a reference used by another
+     * attempt with the same provider is rejected.
      *
-     * @param orderId     the order identifier.
-     * @param paymentId   the payment attempt identifier.
-     * @param providerRef the payment provider reference.
-     * @return the updated payment attempt.
-     * @throws PaymentNotFoundException     if the payment attempt does not exist or
-     *                                      does not belong to the specified order.
-     * @throws InvalidPaymentStateException if the payment attempt cannot transition
-     *                                      to the succeeded state.
+     * <p>
+     * Concurrent matching notifications may be recognized after rollback by
+     * {@link #executePaymentNotification} without applying order changes again.
+     * </p>
+     *
+     * @param orderId     expected owner order
+     * @param paymentId   attempt receiving the success notification
+     * @param providerRef reference identifying the successful payment at the provider
+     * @return the successful attempt's response
+     * @throws PaymentNotFoundException     if the attempt is missing or belongs to another order
+     * @throws InvalidPaymentStateException if the state or provider reference conflicts with success
+     * @throws InvalidOrderStateException   if the order cannot be marked as paid
      */
     public PaymentAttemptResponse markAsSucceeded(UUID orderId, UUID paymentId, String providerRef) {
         return executePaymentNotification(orderId, paymentId,
@@ -222,6 +163,19 @@ public class PaymentAttemptService {
                         && Objects.equals(providerRef, payment.getProviderRef()));
     }
 
+    /**
+     * Applies success inside the transaction provided by the notification coordinator.
+     * Returns an identical recorded success immediately; otherwise checks reference reuse,
+     * transitions the attempt, marks the order as paid, and saves the attempt.
+     *
+     * @param orderId     expected owner order
+     * @param paymentId   attempt to complete
+     * @param providerRef provider reference to record
+     * @return the existing or newly applied success response
+     * @throws PaymentNotFoundException     if the attempt is missing or belongs to another order
+     * @throws InvalidPaymentStateException if the reference or payment state conflicts
+     * @throws InvalidOrderStateException   if the order cannot be marked as paid
+     */
     private PaymentAttemptResponse markAsSucceededInTransaction(UUID orderId, UUID paymentId, String providerRef) {
         PaymentAttemptEntity payment = findPaymentAttempt(orderId, paymentId);
 
@@ -246,17 +200,23 @@ public class PaymentAttemptService {
     }
 
     /**
-     * Marks a payment attempt as failed.
+     * Records failure, restores reserved stock, and returns the order to
+     * {@code PENDING_PAYMENT} in one transaction. An identical failure notification
+     * returns the existing result; different recorded failure details are rejected.
      *
-     * @param orderId      the order identifier.
-     * @param paymentId    the payment attempt identifier.
-     * @param code         the failure code reported by the payment provider.
-     * @param errorMessage the failure description reported by the payment provider.
-     * @return the updated payment attempt.
-     * @throws PaymentNotFoundException     if the payment attempt does not exist or
-     *                                      does not belong to the specified order.
-     * @throws InvalidPaymentStateException if the payment attempt cannot transition
-     *                                      to the failed state.
+     * <p>
+     * Matching concurrent results may be recovered after rollback without restoring
+     * stock or changing the order a second time.
+     * </p>
+     *
+     * @param orderId      expected owner order
+     * @param paymentId    attempt receiving the failure notification
+     * @param code         provider failure code
+     * @param errorMessage provider failure description
+     * @return the failed attempt's response
+     * @throws PaymentNotFoundException     if the attempt is missing or belongs to another order
+     * @throws InvalidPaymentStateException if the payment state or recorded failure details conflict
+     * @throws InvalidOrderStateException   if the order cannot return to pending payment
      */
     public PaymentAttemptResponse markAsFailed(UUID orderId, UUID paymentId, Integer code, String errorMessage) {
         return executePaymentNotification(orderId, paymentId,
@@ -266,6 +226,21 @@ public class PaymentAttemptService {
                         && Objects.equals(errorMessage, payment.getFailureMessage()));
     }
 
+    /**
+     * Applies failure within the notification coordinator's transaction.
+     * Returns an identical recorded failure immediately. For a new failure, transitions
+     * the attempt, returns the order to pending payment, restores stock, and saves.
+     * Any exception propagates so all effects can be rolled back together.
+     *
+     * @param orderId      expected owner order
+     * @param paymentId    attempt to fail
+     * @param code         provider failure code
+     * @param errorMessage provider failure description
+     * @return the existing or newly applied failure response
+     * @throws PaymentNotFoundException     if the attempt is missing or belongs to another order
+     * @throws InvalidPaymentStateException if the state or recorded details conflict
+     * @throws InvalidOrderStateException   if the order cannot return to pending payment
+     */
     private PaymentAttemptResponse markAsFailedInTransaction(UUID orderId, UUID paymentId, Integer code,
             String errorMessage) {
         PaymentAttemptEntity payment = findPaymentAttempt(orderId, paymentId);
@@ -288,6 +263,24 @@ public class PaymentAttemptService {
         return PaymentAttemptMapper.toResponse(paymentAttemptRepository.save(payment));
     }
 
+    /**
+     * Executes a notification within the template's transaction.
+     * After a recoverable failure and completed rollback, reads the attempt again and
+     * returns it only if its order and recorded outcome match the notification.
+     * Otherwise rethrows the original failure.
+     *
+     * <p>
+     * Recovery is skipped while a caller-owned transaction remains active.
+     * The recovery lookup never executes the notification again.
+     * </p>
+     *
+     * @param orderId             expected owner order
+     * @param paymentId           attempt receiving the notification
+     * @param notification        operation that changes payment, order, and stock as needed
+     * @param matchesNotification predicate recognizing an already applied equivalent outcome
+     * @return the operation result or a matching committed result from another request
+     * @throws RuntimeException if the operation fails and no equivalent result can be recovered
+     */
     private PaymentAttemptResponse executePaymentNotification(UUID orderId, UUID paymentId,
             Supplier<PaymentAttemptResponse> notification, Predicate<PaymentAttemptEntity> matchesNotification) {
         try {
@@ -308,6 +301,14 @@ public class PaymentAttemptService {
         }
     }
 
+    /**
+     * Identifies conflicts that allow checking for an already applied notification.
+     * Accepts optimistic locking failures and invalid payment or order states, excluding
+     * missing payments and missing orders. Does not inspect or modify persisted data.
+     *
+     * @param notificationFailure failure from notification execution or transaction completion
+     * @return true if a post-rollback lookup may recognize an equivalent committed outcome
+     */
     private boolean canRecoverPaymentNotification(RuntimeException notificationFailure) {
         return notificationFailure instanceof OptimisticLockingFailureException
                 || notificationFailure instanceof OptimisticLockException
@@ -318,10 +319,15 @@ public class PaymentAttemptService {
     }
 
     /**
-     * Expires an unsent CREATED attempt once its 15-minute reservation ends.
+     * Cancels a CREATED attempt without a provider reference when its 15-minute
+     * reservation deadline is reached, including the exact deadline instant.
+     * Restores stock and returns the order to {@code PENDING_PAYMENT} in one transaction.
      *
-     * @return true when this call expires the attempt; false when no expiration
-     *         applies.
+     * @param paymentId      attempt to evaluate
+     * @param evaluationTime shared evaluation instant supplied by the expiration job
+     * @return true if cancelled; false if missing, not CREATED, externally referenced, or not yet due
+     * @throws NullPointerException       if evaluationTime is null
+     * @throws InvalidOrderStateException if the order cannot return to pending payment
      */
     @Transactional
     public boolean expirePaymentAttemptIfDue(UUID paymentId, Instant evaluationTime) {
@@ -344,20 +350,29 @@ public class PaymentAttemptService {
         return true;
     }
 
+    /**
+     * Compares the evaluation time with creation time plus the payment lifetime.
+     * This helper checks time only; it does not validate state or provider references.
+     *
+     * @param payment        attempt providing the creation instant
+     * @param evaluationTime instant to compare with the deadline
+     * @return true when the evaluation time equals or follows the deadline
+     */
     private boolean hasReachedPaymentDeadline(PaymentAttemptEntity payment, Instant evaluationTime) {
         return !evaluationTime.isBefore(payment.getCreatedAt().plus(PAYMENT_LIFETIME));
     }
 
     /**
-     * Cancels a payment attempt.
+     * Cancels a CREATED or PROCESSING attempt locally, restores stock, and returns
+     * the order to {@code PENDING_PAYMENT} in one transaction. No provider is contacted;
+     * this operation does not confirm cancellation of an external charge.
      *
-     * @param orderId   the order identifier.
-     * @param paymentId the payment attempt identifier.
-     * @return the updated payment attempt.
-     * @throws PaymentNotFoundException     if the payment attempt does not exist or
-     *                                      does not belong to the specified order.
-     * @throws InvalidPaymentStateException if the payment attempt cannot transition
-     *                                      to the cancelled state.
+     * @param orderId   expected owner order
+     * @param paymentId attempt to cancel
+     * @return the cancelled payment response
+     * @throws PaymentNotFoundException     if the attempt is missing or belongs to another order
+     * @throws InvalidPaymentStateException if the attempt is not CREATED or PROCESSING
+     * @throws InvalidOrderStateException   if the order cannot return to pending payment
      */
     @Transactional
     public PaymentAttemptResponse markAsCancelled(UUID orderId, UUID paymentId) {
@@ -372,7 +387,13 @@ public class PaymentAttemptService {
         return PaymentAttemptMapper.toResponse(paymentAttemptRepository.save(paymentAttempt));
     }
 
-    /** Validates the customer independently of the order's payment state. */
+    /**
+     * Loads the customer and rejects a blocked account independently of order state.
+     * Does not validate resource ownership or email verification.
+     *
+     * @param customerId customer associated with the order
+     * @throws InvalidPaymentStateException if the customer is blocked
+     */
     private void validateCustomerCanStartPayment(UUID customerId) {
         CustomerResponse customer = customerInternalApi.getCustomer(customerId);
 
@@ -382,12 +403,13 @@ public class PaymentAttemptService {
     }
 
     /**
-     * Finds the Payment if exits, otherwise throws an
-     * {@link PaymentNotFoundException}.
-     * 
-     * @param orderId   The Order ID.
-     * @param paymentId The PaymentAttempt ID.
-     * @return A complete Payment object.
+     * Loads an attempt and checks its order association.
+     * Uses the same exception for a missing attempt and an attempt owned by another order.
+     *
+     * @param orderId   expected owner order
+     * @param paymentId attempt to load
+     * @return the matching payment entity
+     * @throws PaymentNotFoundException if the attempt is missing or belongs to another order
      */
     private PaymentAttemptEntity findPaymentAttempt(UUID orderId, UUID paymentId) {
         PaymentAttemptEntity paymentAttempt = paymentAttemptRepository.findById(paymentId)
@@ -400,14 +422,24 @@ public class PaymentAttemptService {
         return paymentAttempt;
     }
 
+    /**
+     * Restores each order item's quantity through the product module.
+     * The caller supplies the transaction so partial restoration can be rolled back.
+     *
+     * @param orderId order whose reserved quantities are restored
+     */
     private void increaseStock(UUID orderId) {
         balanceStock(orderId, productInternalApi::increaseProductStock);
     }
 
-    private void decreaseStock(UUID orderId) {
-        balanceStock(orderId, productInternalApi::decreaseProductStock);
-    }
-
+    /**
+     * Applies the supplied stock operation to every order item using its SKU and quantity.
+     * Does not create a transaction or catch failures; an exception stops iteration and
+     * propagates to the caller responsible for rolling back earlier item changes.
+     *
+     * @param orderId order whose items supply SKU and quantity
+     * @param action  operation receiving an item's SKU and quantity
+     */
     private void balanceStock(UUID orderId, BiConsumer<String, Long> action) {
         for (var orderItem : orderInternalApi.getAllOrderItemsFromOrder(orderId)) {
             action.accept(orderItem.sku(), orderItem.quantity());
