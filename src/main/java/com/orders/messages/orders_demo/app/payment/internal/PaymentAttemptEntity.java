@@ -19,6 +19,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
 
+import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
@@ -59,6 +60,10 @@ public class PaymentAttemptEntity {
 
     private Integer failureCode;
 
+    @Column(nullable = false)
+    @Enumerated(EnumType.STRING)
+    private Currency currency;
+
     @Version
     @Column(nullable = false, columnDefinition = "bigint default 0")
     private Long version;
@@ -82,6 +87,7 @@ public class PaymentAttemptEntity {
         this.failureCode = builder.failureCode;
         this.idempotencyKey = builder.idempotencyKey;
         this.status = builder.status;
+        this.currency = builder.currency;
     }
 
     public UUID getId() {
@@ -132,6 +138,10 @@ public class PaymentAttemptEntity {
         return version;
     }
 
+    public Currency getCurrency() {
+        return currency;
+    }
+
     public void startProcessing() {
         if (status != PaymentStatus.CREATED) {
             throw new InvalidPaymentStateException("Only created payments can start processing.");
@@ -171,6 +181,7 @@ public class PaymentAttemptEntity {
         private String providerRef;
         private String failureMessage;
         private Integer failureCode;
+        private Currency currency = Currency.MXN;
         private String idempotencyKey = UUID.randomUUID().toString();
         private PaymentStatus status = PaymentStatus.CREATED;
 
@@ -182,6 +193,11 @@ public class PaymentAttemptEntity {
         public Builder orderId(UUID orderId) {
             this.orderId = Objects.requireNonNull(
                     orderId, "Order ID must not be null.");
+            return this;
+        }
+
+        public Builder currency(Currency currency) {
+            this.currency = Objects.requireNonNull(currency);
             return this;
         }
 

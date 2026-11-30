@@ -1,25 +1,30 @@
 package com.orders.messages.orders_demo.app.repositories;
 
-import java.math.BigDecimal;
-import java.time.Instant;
-import java.util.UUID;
-import java.util.List;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
-import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
-
 import org.springframework.transaction.annotation.Transactional;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
-import com.orders.messages.orders_demo.app.payment.internal.*;
+import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+
+import jakarta.persistence.PersistenceException;
 
 @Transactional
 class PaymentRepositoryIntegrationTest extends PostgresContainer {
@@ -37,6 +42,7 @@ class PaymentRepositoryIntegrationTest extends PostgresContainer {
         assertThat(result.getId()).isEqualTo(saved.getId());
         assertThat(result.getOrderId()).isEqualTo(saved.getOrderId());
         assertThat(result.getAmount()).isEqualByComparingTo("247.00");
+        assertThat(result.getCurrency()).isEqualTo(Currency.MXN);
         assertThat(result.getProvider()).isEqualTo(PaymentProvider.STRIPE);
         assertThat(result.getStatus()).isEqualTo(PaymentStatus.CREATED);
         assertThat(result.getVersion()).isZero();
@@ -46,6 +52,39 @@ class PaymentRepositoryIntegrationTest extends PostgresContainer {
         assertThat(result.getFailureMessage()).isNull();
         assertThat(result.getCreatedAt()).isNotNull().isEqualTo(saved.getCreatedAt());
         assertThat(result.getUpdatedAt()).isNotNull().isEqualTo(saved.getUpdatedAt());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Currency.class)
+    void shouldPersistAndReloadRequestedCurrencyAsText(Currency currency) {
+        var paymentAttempt = PaymentAttemptEntity.builder()
+                .orderId(UUID.randomUUID()).provider(PaymentProvider.STRIPE)
+                .amount(new BigDecimal("247.00")).currency(currency)
+                .idempotencyKey(UUID.randomUUID().toString()).build();
+        var savedPaymentAttempt = paymentRepository.saveAndFlush(paymentAttempt);
+        entityManager.clear();
+
+        var persistedPaymentAttempt = paymentRepository.findById(savedPaymentAttempt.getId()).orElseThrow();
+        var storedCurrency = entityManager.createNativeQuery("SELECT currency FROM payment_attempt WHERE id = :paymentId")
+                .setParameter("paymentId", savedPaymentAttempt.getId())
+                .getSingleResult();
+
+        assertThat(persistedPaymentAttempt.getCurrency()).isEqualTo(currency);
+        assertThat(storedCurrency).isEqualTo(currency.name());
+    }
+
+    @Test
+    void shouldRejectNullCurrencyInDatabase() {
+        var savedPaymentAttempt = paymentRepository.saveAndFlush(createPayment(UUID.randomUUID()));
+        entityManager.clear();
+
+        // Bypass the builder to exercise the PostgreSQL NOT NULL constraint.
+        assertThatThrownBy(() -> entityManager.createNativeQuery(
+                "UPDATE payment_attempt SET currency = NULL WHERE id = :paymentId")
+                .setParameter("paymentId", savedPaymentAttempt.getId())
+                .executeUpdate())
+                .isInstanceOf(PersistenceException.class)
+                .hasStackTraceContaining("null value in column \"currency\"");
     }
 
     @Test
@@ -421,8 +460,8 @@ class PaymentRepositoryIntegrationTest extends PostgresContainer {
     void shouldDefaultVersionToZeroForRowsInsertedWithoutVersion() {
         UUID paymentId = UUID.randomUUID();
         entityManager.createNativeQuery("""
-                INSERT INTO payment_attempt (id, order_id, amount, provider, status, idempotency_key)
-                VALUES (:paymentId, :orderId, 247.00, 'STRIPE', 'CREATED', :idempotencyKey)
+                INSERT INTO payment_attempt (id, order_id, amount, currency, provider, status, idempotency_key)
+                VALUES (:paymentId, :orderId, 247.00, 'MXN', 'STRIPE', 'CREATED', :idempotencyKey)
                 """)
                 .setParameter("paymentId", paymentId)
                 .setParameter("orderId", UUID.randomUUID())
