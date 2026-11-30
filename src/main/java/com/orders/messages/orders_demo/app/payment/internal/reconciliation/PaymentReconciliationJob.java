@@ -23,6 +23,7 @@ import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptReposi
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderGateway;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderResult;
 
 @Component
 public class PaymentReconciliationJob {

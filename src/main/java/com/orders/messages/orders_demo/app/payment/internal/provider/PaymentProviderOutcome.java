@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.payment.internal.reconciliation;
+package com.orders.messages.orders_demo.app.payment.internal.provider;
 
 public enum PaymentProviderOutcome {
     SUCCEEDED,

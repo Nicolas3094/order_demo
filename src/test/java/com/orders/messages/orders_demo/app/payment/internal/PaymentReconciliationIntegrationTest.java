@@ -46,8 +46,8 @@ import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptReque
 import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptService;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderGateway;
-import com.orders.messages.orders_demo.app.payment.internal.reconciliation.PaymentProviderOutcome;
-import com.orders.messages.orders_demo.app.payment.internal.reconciliation.PaymentProviderResult;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderOutcome;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderResult;
 import com.orders.messages.orders_demo.app.payment.internal.reconciliation.PaymentReconciliationJob;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
