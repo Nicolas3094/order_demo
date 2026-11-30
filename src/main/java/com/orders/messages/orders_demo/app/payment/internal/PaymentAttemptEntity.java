@@ -64,6 +64,10 @@ public class PaymentAttemptEntity {
     @Enumerated(EnumType.STRING)
     private Currency currency;
 
+    private String providerCheckoutId;
+
+    private String checkoutUrl;
+
     @Version
     @Column(nullable = false, columnDefinition = "bigint default 0")
     private Long version;
@@ -88,6 +92,8 @@ public class PaymentAttemptEntity {
         this.idempotencyKey = builder.idempotencyKey;
         this.status = builder.status;
         this.currency = builder.currency;
+        this.providerCheckoutId = builder.providerCheckoutId;
+        this.checkoutUrl = builder.checkoutUrl;
     }
 
     public UUID getId() {
@@ -184,6 +190,24 @@ public class PaymentAttemptEntity {
         private Currency currency = Currency.MXN;
         private String idempotencyKey = UUID.randomUUID().toString();
         private PaymentStatus status = PaymentStatus.CREATED;
+        private String providerCheckoutId;
+        private String checkoutUrl;
+
+        public Builder providerCheckoutId(String providerCheckoutId) {
+            this.providerCheckoutId = Objects.requireNonNull(providerCheckoutId);
+            if (providerCheckoutId.isBlank()) {
+                throw new IllegalArgumentException("Idempotency key cannot be blank.");
+            }
+            return this;
+        }
+
+        public Builder checkoutUrl(String checkoutUrl) {
+            this.checkoutUrl = Objects.requireNonNull(checkoutUrl);
+            if (checkoutUrl.isBlank()) {
+                throw new IllegalArgumentException("Idempotency key cannot be blank.");
+            }
+            return this;
+        }
 
         public Builder id(UUID id) {
             this.id = Objects.requireNonNull(id, "Payment ID must not be null.");
@@ -279,6 +303,14 @@ public class PaymentAttemptEntity {
         if (!(obj instanceof PaymentAttemptEntity other))
             return false;
         return Objects.equals(id, other.id);
+    }
+
+    public String getProviderCheckoutId() {
+        return providerCheckoutId;
+    }
+
+    public String getCheckoutUrl() {
+        return checkoutUrl;
     }
 
 }

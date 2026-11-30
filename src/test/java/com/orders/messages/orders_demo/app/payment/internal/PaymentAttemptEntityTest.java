@@ -37,6 +37,8 @@ public class PaymentAttemptEntityTest {
         String failureMessage = "Server error";
         Integer failureCode = 500;
         String idempotencyKey = "custom_key";
+        String checkoutUrl = "checkout_url";
+        String providerCheckoutId = "provider)_checkout_id";
         PaymentStatus status = PaymentStatus.FAILED;
 
         PaymentAttemptEntity paymentAttempt = PaymentAttemptEntity.builder()
@@ -50,6 +52,8 @@ public class PaymentAttemptEntityTest {
                 .providerRef(providerRef)
                 .failureMessage(failureMessage)
                 .failureCode(failureCode)
+                .providerCheckoutId(providerCheckoutId)
+                .checkoutUrl(checkoutUrl)
                 .build();
 
         assertEquals(id, paymentAttempt.getId());
@@ -61,6 +65,8 @@ public class PaymentAttemptEntityTest {
         assertEquals(status, paymentAttempt.getStatus());
         assertEquals(providerRef, paymentAttempt.getProviderRef());
         assertEquals(failureMessage, paymentAttempt.getFailureMessage());
+        assertEquals(checkoutUrl, paymentAttempt.getCheckoutUrl());
+        assertEquals(providerCheckoutId, paymentAttempt.getProviderCheckoutId());
         assertEquals(failureCode, paymentAttempt.getFailureCode());
     }
 
