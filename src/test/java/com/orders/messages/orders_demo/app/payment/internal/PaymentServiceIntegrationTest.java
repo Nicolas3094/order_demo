@@ -24,8 +24,10 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.internal.*;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.*;
 import com.orders.messages.orders_demo.app.payment.api.*;
+import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.*;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 
 class PaymentServiceIntegrationTest extends PostgresContainer {
 
@@ -33,6 +35,10 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
     private OrderItemService orderItemService;
     @Autowired
     private PaymentAttemptService paymentService;
+    @Autowired
+    private PaymentAttemptTransitionService paymentAttemptTransitionService;
+    @Autowired
+    private PaymentAttemptCreationService paymentAttemptCreationService;
     @Autowired
     private TransactionTemplate transactionTemplate;
     @Autowired
@@ -72,7 +78,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         UUID orderId = persistOrder(currency);
         var paymentRequest = buildCreatePaymentRequest();
 
-        var result = paymentService.createPaymentAttempt(orderId, paymentRequest);
+        var result = paymentAttemptCreationService.createPaymentAttempt(orderId, paymentRequest);
         paymentIds.add(result.id());
 
         assertThat(result.orderId()).isEqualTo(orderId);
@@ -94,9 +100,9 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         UUID orderId = persistOrder(currency);
         var paymentRequest = buildCreatePaymentRequest();
 
-        var first = paymentService.createPaymentAttempt(orderId, paymentRequest);
+        var first = paymentAttemptCreationService.createPaymentAttempt(orderId, paymentRequest);
         paymentIds.add(first.id());
-        var repeated = paymentService.createPaymentAttempt(orderId, paymentRequest);
+        var repeated = paymentAttemptCreationService.createPaymentAttempt(orderId, paymentRequest);
 
         assertThat(repeated.id()).isEqualTo(first.id());
         assertThat(paymentRepository.findByOrderId(orderId)).hasSize(1);
@@ -113,10 +119,10 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         UUID otherOrder = persistOrder();
         var paymentRequest = buildCreatePaymentRequest();
 
-        var paymentResponse = paymentService.createPaymentAttempt(firstOrder, paymentRequest);
+        var paymentResponse = paymentAttemptCreationService.createPaymentAttempt(firstOrder, paymentRequest);
         paymentIds.add(paymentResponse.id());
 
-        assertThatThrownBy(() -> paymentService.createPaymentAttempt(otherOrder, paymentRequest))
+        assertThatThrownBy(() -> paymentAttemptCreationService.createPaymentAttempt(otherOrder, paymentRequest))
                 .isInstanceOf(InvalidPaymentStateException.class);
 
         assertThat(paymentRepository.findByOrderId(otherOrder)).isEmpty();
@@ -169,19 +175,20 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
 
         assertThatThrownBy(() -> paymentService.getPaymentAttempt(orderId, missingId))
                 .isInstanceOf(PaymentNotFoundException.class);
-        assertThatThrownBy(() -> paymentService.startProcessing(orderId, missingId))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.startProcessing(orderId, missingId))
                 .isInstanceOf(PaymentNotFoundException.class);
-        assertThatThrownBy(() -> paymentService.markAsSucceeded(orderId, missingId, "ref"))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsSucceeded(orderId, missingId, "ref"))
                 .isInstanceOf(PaymentNotFoundException.class);
-        assertThatThrownBy(() -> paymentService.markAsFailed(orderId, missingId, 402, "Declined"))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsFailed(orderId, missingId, 402, "Declined"))
                 .isInstanceOf(PaymentNotFoundException.class);
-        assertThatThrownBy(() -> paymentService.markAsCancelled(orderId, missingId))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsCancelled(orderId, missingId))
                 .isInstanceOf(PaymentNotFoundException.class);
     }
 
     @Test
     void shouldRejectCreatingPaymentForMissingOrder() {
-        assertThatThrownBy(() -> paymentService.createPaymentAttempt(UUID.randomUUID(), buildCreatePaymentRequest()))
+        assertThatThrownBy(() -> paymentAttemptCreationService.createPaymentAttempt(UUID.randomUUID(),
+                buildCreatePaymentRequest()))
                 .isInstanceOf(OrderNotFoundException.class);
     }
 
@@ -191,7 +198,8 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         UUID orderId = persistOrder();
         changeOrderStatus(orderId, status);
 
-        assertThatThrownBy(() -> paymentService.createPaymentAttempt(orderId, buildCreatePaymentRequest()))
+        assertThatThrownBy(
+                () -> paymentAttemptCreationService.createPaymentAttempt(orderId, buildCreatePaymentRequest()))
                 .isInstanceOf(InvalidOrderStateException.class);
         assertThat(paymentRepository.findByOrderId(orderId)).isEmpty();
     }
@@ -202,7 +210,8 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         changeOrderStatus(orderId, OrderStatus.PAYMENT_IN_PROGRESS);
         UUID paymentId = persistPayment(orderId, PaymentStatus.CREATED);
 
-        assertThat(paymentService.startProcessing(orderId, paymentId).status()).isEqualTo(PaymentStatus.PROCESSING);
+        assertThat(paymentAttemptTransitionService.startProcessing(orderId, paymentId).status())
+                .isEqualTo(PaymentStatus.PROCESSING);
         assertThat(readPayment(paymentId).getStatus()).isEqualTo(PaymentStatus.PROCESSING);
     }
 
@@ -212,7 +221,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         changeOrderStatus(orderId, OrderStatus.PAYMENT_IN_PROGRESS);
         UUID paymentId = persistPayment(orderId, PaymentStatus.PROCESSING);
 
-        assertThat(paymentService.markAsSucceeded(orderId, paymentId, "ref-123").status())
+        assertThat(paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "ref-123").status())
                 .isEqualTo(PaymentStatus.SUCCEEDED);
         assertThat(readPayment(paymentId).getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
         assertThat(readPayment(paymentId).getProviderRef()).isEqualTo("ref-123");
@@ -225,7 +234,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         changeOrderStatus(orderId, OrderStatus.PAYMENT_IN_PROGRESS);
         UUID paymentId = persistPayment(orderId, PaymentStatus.PROCESSING);
 
-        assertThat(paymentService.markAsFailed(orderId, paymentId, 402, "Declined").status())
+        assertThat(paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Declined").status())
                 .isEqualTo(PaymentStatus.FAILED);
         var persisted = readPayment(paymentId);
         assertThat(persisted.getStatus()).isEqualTo(PaymentStatus.FAILED);
@@ -241,7 +250,8 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         changeOrderStatus(orderId, OrderStatus.PAYMENT_IN_PROGRESS);
         UUID paymentId = persistPayment(orderId, status);
 
-        assertThat(paymentService.markAsCancelled(orderId, paymentId).status()).isEqualTo(PaymentStatus.CANCELLED);
+        assertThat(paymentAttemptTransitionService.markAsCancelled(orderId, paymentId).status())
+                .isEqualTo(PaymentStatus.CANCELLED);
         assertThat(readPayment(paymentId).getStatus()).isEqualTo(PaymentStatus.CANCELLED);
         assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
     }
@@ -253,13 +263,13 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         changeOrderStatus(orderId, OrderStatus.PAYMENT_IN_PROGRESS);
         UUID paymentId = persistPayment(orderId, status);
 
-        assertThatThrownBy(() -> paymentService.startProcessing(orderId, paymentId))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.startProcessing(orderId, paymentId))
                 .isInstanceOf(InvalidPaymentStateException.class);
-        assertThatThrownBy(() -> paymentService.markAsSucceeded(orderId, paymentId, "ref"))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "ref"))
                 .isInstanceOf(InvalidPaymentStateException.class);
-        assertThatThrownBy(() -> paymentService.markAsFailed(orderId, paymentId, 402, "Declined"))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Declined"))
                 .isInstanceOf(InvalidPaymentStateException.class);
-        assertThatThrownBy(() -> paymentService.markAsCancelled(orderId, paymentId))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsCancelled(orderId, paymentId))
                 .isInstanceOf(InvalidPaymentStateException.class);
         assertThat(readPayment(paymentId).getStatus()).isEqualTo(status);
         assertThat(readPayment(paymentId).getProviderRef()).isNull();
@@ -273,7 +283,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         UUID paymentId = persistPayment(orderId, PaymentStatus.PROCESSING);
         changeOrderStatus(orderId, OrderStatus.CANCELLED);
 
-        assertThatThrownBy(() -> paymentService.markAsSucceeded(orderId, paymentId, "ref-123"))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "ref-123"))
                 .isInstanceOf(InvalidOrderStateException.class);
 
         assertThat(readPayment(paymentId).getStatus()).isEqualTo(PaymentStatus.PROCESSING);
@@ -287,7 +297,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         var request = buildCreatePaymentRequest();
 
         assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
-            var result = paymentService.createPaymentAttempt(orderId, request);
+            var result = paymentAttemptCreationService.createPaymentAttempt(orderId, request);
             paymentIds.add(result.id());
             entityManager.flush();
             throw new IllegalStateException("Caller failed.");
@@ -309,7 +319,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         UUID paymentId = persistPayment(orderId, PaymentStatus.PROCESSING);
 
         assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
-            paymentService.markAsSucceeded(orderId, paymentId, "ref-123");
+            paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "ref-123");
             entityManager.flush();
             entityManager.clear();
             assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus())
@@ -331,7 +341,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         UUID paymentId = persistPayment(orderId, initialStatus);
         changeOrderStatus(orderId, OrderStatus.CANCELLED);
 
-        assertThatThrownBy(() -> paymentService.markAsCancelled(orderId, paymentId))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsCancelled(orderId, paymentId))
                 .isInstanceOf(InvalidOrderStateException.class);
 
         assertThat(readPayment(paymentId).getStatus()).isEqualTo(initialStatus);
@@ -345,7 +355,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         UUID paymentId = persistPayment(orderId, PaymentStatus.PROCESSING);
 
         assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
-            paymentService.markAsCancelled(orderId, paymentId);
+            paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
             entityManager.flush();
             entityManager.clear();
             assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus())
@@ -362,14 +372,14 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
     @Test
     void shouldAcceptRepeatedSuccessNotificationWithoutChangingPaymentOrOrderAgain() {
         UUID orderId = persistOrder();
-        var created = paymentService.createPaymentAttempt(orderId, buildCreatePaymentRequest());
+        var created = paymentAttemptCreationService.createPaymentAttempt(orderId, buildCreatePaymentRequest());
         paymentIds.add(created.id());
-        paymentService.startProcessing(orderId, created.id());
-        var first = paymentService.markAsSucceeded(orderId, created.id(), "ref-repeat");
+        paymentAttemptTransitionService.startProcessing(orderId, created.id());
+        var first = paymentAttemptTransitionService.markAsSucceeded(orderId, created.id(), "ref-repeat");
         var version = readOrder(orderId).getVersion();
         var firstSuccessUpdatedAt = readPayment(created.id()).getUpdatedAt();
 
-        var repeated = paymentService.markAsSucceeded(orderId, created.id(), "ref-repeat");
+        var repeated = paymentAttemptTransitionService.markAsSucceeded(orderId, created.id(), "ref-repeat");
 
         assertThat(repeated.id()).isEqualTo(first.id());
         assertThat(repeated.status()).isEqualTo(first.status());
@@ -384,14 +394,14 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
     @Test
     void shouldAcceptRepeatedFailureNotificationWithoutChangingPaymentOrOrderAgain() {
         UUID orderId = persistOrder();
-        var created = paymentService.createPaymentAttempt(orderId, buildCreatePaymentRequest());
+        var created = paymentAttemptCreationService.createPaymentAttempt(orderId, buildCreatePaymentRequest());
         paymentIds.add(created.id());
-        paymentService.startProcessing(orderId, created.id());
-        var first = paymentService.markAsFailed(orderId, created.id(), 402, "Declined");
+        paymentAttemptTransitionService.startProcessing(orderId, created.id());
+        var first = paymentAttemptTransitionService.markAsFailed(orderId, created.id(), 402, "Declined");
         var version = readOrder(orderId).getVersion();
         var firstFailureUpdatedAt = readPayment(created.id()).getUpdatedAt();
 
-        var repeated = paymentService.markAsFailed(orderId, created.id(), 402, "Declined");
+        var repeated = paymentAttemptTransitionService.markAsFailed(orderId, created.id(), 402, "Declined");
 
         assertThat(repeated.id()).isEqualTo(first.id());
         assertThat(repeated.status()).isEqualTo(first.status());
@@ -427,7 +437,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
                 entityManager.flush();
             }));
             assertThat(editReady.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            var payment = paymentService.createPaymentAttempt(orderId, buildCreatePaymentRequest());
+            var payment = paymentAttemptCreationService.createPaymentAttempt(orderId, buildCreatePaymentRequest());
             paymentIds.add(payment.id());
             paymentCreated.countDown();
 
@@ -456,7 +466,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         UUID paymentId = persistPayment(orderId, PaymentStatus.PROCESSING);
         changeOrderStatus(orderId, OrderStatus.CANCELLED);
 
-        assertThatThrownBy(() -> paymentService.markAsFailed(orderId, paymentId, 402, "Declined"))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Declined"))
                 .isInstanceOf(InvalidOrderStateException.class);
 
         var processingPayment = readPayment(paymentId);
@@ -515,7 +525,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         String key = UUID.randomUUID().toString();
         var request = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, key);
 
-        assertThatThrownBy(() -> paymentService.createPaymentAttempt(orderId, request))
+        assertThatThrownBy(() -> paymentAttemptCreationService.createPaymentAttempt(orderId, request))
                 .isInstanceOf(InvalidOrderStateException.class)
                 .hasMessage("Order must contain items and have a positive total to start payment.");
 
@@ -542,7 +552,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         String key = UUID.randomUUID().toString();
         var request = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, key);
 
-        assertThatThrownBy(() -> paymentService.createPaymentAttempt(orderId, request))
+        assertThatThrownBy(() -> paymentAttemptCreationService.createPaymentAttempt(orderId, request))
                 .isInstanceOf(InvalidOrderStateException.class)
                 .hasMessage("Order must contain items and have a positive total to start payment.");
 

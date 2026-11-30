@@ -1,7 +1,6 @@
 package com.orders.messages.orders_demo.app.payment.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
@@ -18,11 +17,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
-import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 
 @ExtendWith(MockitoExtension.class)
@@ -123,27 +120,6 @@ public class PaymentAttemptServiceTest {
 
         assertEquals("Payment attempt not found.", result.getMessage());
         verify(paymentAttemptRepository).findById(paymentId);
-    }
-
-    /*
-     *
-     * createPaymentAttempt
-     *
-     */
-
-    @Test
-    void createPaymentAttempt_ShouldDelegateCreationAndReturnSameResponse() {
-        var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, DEFAULT_IDEMPOTENCY_KEY);
-        var expectedPaymentResponse = PaymentAttemptResponse.builder()
-                .id(UUID.randomUUID()).orderId(orderId).status(PaymentStatus.CREATED).build();
-        when(paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest))
-                .thenReturn(expectedPaymentResponse);
-
-        var actualPaymentResponse = paymentAttemptService.createPaymentAttempt(orderId, createPaymentRequest);
-
-        assertSame(expectedPaymentResponse, actualPaymentResponse);
-        verify(paymentAttemptCreationService).createPaymentAttempt(orderId, createPaymentRequest);
-        verifyNoInteractions(paymentAttemptRepository, orderInternalApi);
     }
 
     private static PaymentAttemptEntity createPaymentAttemptWithStatusAndOrder(UUID orderId,

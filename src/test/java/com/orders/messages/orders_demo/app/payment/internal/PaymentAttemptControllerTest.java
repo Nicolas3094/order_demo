@@ -47,8 +47,10 @@ import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptReque
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentFailedRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentSucceededRequest;
+import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 
 @WebMvcTest(PaymentAttemptController.class)
 @Import({ SecurityConfiguration.class, AdminHttpTestConfiguration.class, CustomerAccessPolicy.class })
@@ -63,6 +65,10 @@ public class PaymentAttemptControllerTest {
 
     @MockitoBean
     private PaymentAttemptService paymentAttemptService;
+    @MockitoBean
+    private PaymentAttemptTransitionService paymentAttemptTransitionService;
+    @MockitoBean
+    private PaymentAttemptCreationService paymentAttemptCreationService;
 
     @MockitoBean
     private OrderInternalApi orderInternalApi;
@@ -138,7 +144,7 @@ public class PaymentAttemptControllerTest {
 
     private void assertPaymentSuccessError(DataIntegrityViolationException databaseFailure, HttpStatus expectedStatus,
             String expectedMessage) throws Exception {
-        when(paymentAttemptService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF))
+        when(paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF))
                 .thenThrow(databaseFailure);
         String paymentSuccessPath = "/api/v1/orders/" + orderId + "/payments/" + paymentId + "/succeeded";
 
@@ -152,12 +158,12 @@ public class PaymentAttemptControllerTest {
                 .andExpect(jsonPath("$.message").value(expectedMessage))
                 .andExpect(jsonPath("$.path").value(paymentSuccessPath));
 
-        verify(paymentAttemptService).markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF);
+        verify(paymentAttemptTransitionService).markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF);
     }
 
     @Test
     void startProcessing_WhenJpaVersionIsStale_ShouldReturn409() throws Exception {
-        when(paymentAttemptService.startProcessing(orderId, paymentId))
+        when(paymentAttemptTransitionService.startProcessing(orderId, paymentId))
                 .thenThrow(new OptimisticLockException("Stale payment"));
 
         mvc.perform(patch("/api/v1/orders/{orderId}/payments/{paymentId}/processing", orderId, paymentId))
@@ -169,7 +175,7 @@ public class PaymentAttemptControllerTest {
 
     @Test
     void startProcessing_WhenSpringReportsStaleVersion_ShouldReturn409() throws Exception {
-        when(paymentAttemptService.startProcessing(orderId, paymentId))
+        when(paymentAttemptTransitionService.startProcessing(orderId, paymentId))
                 .thenThrow(new ObjectOptimisticLockingFailureException(PaymentAttemptEntity.class, paymentId));
 
         mvc.perform(patch("/api/v1/orders/{orderId}/payments/{paymentId}/processing", orderId, paymentId))
@@ -250,7 +256,7 @@ public class PaymentAttemptControllerTest {
         CreatePaymentAttemptRequest request = new CreatePaymentAttemptRequest(
                 PaymentProvider.NONE, DEFAULT_IDEMPOTENCY_KEY);
         PaymentAttemptResponse paymentAttempt = createPaymentAttempt(paymentId, orderId);
-        when(paymentAttemptService.createPaymentAttempt(orderId, request)).thenReturn(paymentAttempt);
+        when(paymentAttemptCreationService.createPaymentAttempt(orderId, request)).thenReturn(paymentAttempt);
         when(orderInternalApi.getOrderById(orderId)).thenReturn(
                 OrderResponse.builder()
                         .setId(orderId)
@@ -276,14 +282,14 @@ public class PaymentAttemptControllerTest {
                 .andExpect(jsonPath("$.provider").value("NONE"))
                 .andExpect(jsonPath("$.idempotencyKey").value(DEFAULT_IDEMPOTENCY_KEY))
                 .andExpect(jsonPath("$.status").value("CREATED"));
-        verify(paymentAttemptService).createPaymentAttempt(orderId, request);
+        verify(paymentAttemptCreationService).createPaymentAttempt(orderId, request);
     }
 
     @Test
     void createPayment_WhenPaymentNotFound_ShouldReturn404() throws Exception {
         CreatePaymentAttemptRequest request = new CreatePaymentAttemptRequest(
                 PaymentProvider.NONE, DEFAULT_IDEMPOTENCY_KEY);
-        when(paymentAttemptService.createPaymentAttempt(orderId, request))
+        when(paymentAttemptCreationService.createPaymentAttempt(orderId, request))
                 .thenThrow(new PaymentNotFoundException());
         when(orderInternalApi.getOrderById(orderId)).thenReturn(
                 OrderResponse.builder()
@@ -317,7 +323,7 @@ public class PaymentAttemptControllerTest {
         CreatePaymentAttemptRequest request = new CreatePaymentAttemptRequest(
                 null, DEFAULT_IDEMPOTENCY_KEY);
         PaymentAttemptResponse paymentAttempt = createPaymentAttempt(paymentId, orderId);
-        when(paymentAttemptService.createPaymentAttempt(orderId, request)).thenReturn(paymentAttempt);
+        when(paymentAttemptCreationService.createPaymentAttempt(orderId, request)).thenReturn(paymentAttempt);
 
         mvc.perform(post("/api/v1/orders/{orderId}/payments", orderId)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -335,7 +341,7 @@ public class PaymentAttemptControllerTest {
         CreatePaymentAttemptRequest request = new CreatePaymentAttemptRequest(
                 PaymentProvider.NONE, null);
         PaymentAttemptResponse paymentAttempt = createPaymentAttempt(paymentId, orderId);
-        when(paymentAttemptService.createPaymentAttempt(orderId, request)).thenReturn(paymentAttempt);
+        when(paymentAttemptCreationService.createPaymentAttempt(orderId, request)).thenReturn(paymentAttempt);
 
         mvc.perform(post("/api/v1/orders/{orderId}/payments", orderId)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -352,7 +358,7 @@ public class PaymentAttemptControllerTest {
     public void startProcessing_ShouldReturn200() throws Exception {
         PaymentAttemptResponse paymentAttempt = createPaymentAttemptWithStatus(paymentId, orderId,
                 PaymentStatus.PROCESSING);
-        when(paymentAttemptService.startProcessing(orderId, paymentId)).thenReturn(paymentAttempt);
+        when(paymentAttemptTransitionService.startProcessing(orderId, paymentId)).thenReturn(paymentAttempt);
 
         mvc.perform(patch("/api/v1/orders/{orderId}/payments/{paymentId}/processing", orderId, paymentId))
                 .andExpect(status().isOk())
@@ -361,7 +367,7 @@ public class PaymentAttemptControllerTest {
                 .andExpect(jsonPath("$.provider").value("NONE"))
                 .andExpect(jsonPath("$.idempotencyKey").value(DEFAULT_IDEMPOTENCY_KEY))
                 .andExpect(jsonPath("$.status").value("PROCESSING"));
-        verify(paymentAttemptService).startProcessing(orderId, paymentId);
+        verify(paymentAttemptTransitionService).startProcessing(orderId, paymentId);
     }
 
     @Test
@@ -369,7 +375,7 @@ public class PaymentAttemptControllerTest {
         PaymentSucceededRequest paymentSucceededRequest = new PaymentSucceededRequest(DEFAULT_PROVIDER_REF);
         PaymentAttemptResponse paymentAttempt = createPaymentAttemptWithStatus(paymentId, orderId,
                 PaymentStatus.SUCCEEDED);
-        when(paymentAttemptService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF))
+        when(paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF))
                 .thenReturn(paymentAttempt);
 
         mvc.perform(patch("/api/v1/orders/{orderId}/payments/{paymentId}/succeeded", orderId, paymentId)
@@ -381,7 +387,7 @@ public class PaymentAttemptControllerTest {
                 .andExpect(jsonPath("$.provider").value("NONE"))
                 .andExpect(jsonPath("$.idempotencyKey").value(DEFAULT_IDEMPOTENCY_KEY))
                 .andExpect(jsonPath("$.status").value("SUCCEEDED"));
-        verify(paymentAttemptService).markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF);
+        verify(paymentAttemptTransitionService).markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF);
     }
 
     @Test
@@ -389,7 +395,7 @@ public class PaymentAttemptControllerTest {
         PaymentFailedRequest paymentFailedRequest = new PaymentFailedRequest(500, "Internal error.");
         PaymentAttemptResponse paymentAttempt = createPaymentAttemptWithStatus(paymentId, orderId,
                 PaymentStatus.FAILED);
-        when(paymentAttemptService.markAsFailed(orderId, paymentId, 500, "Internal error."))
+        when(paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 500, "Internal error."))
                 .thenReturn(paymentAttempt);
 
         mvc.perform(patch("/api/v1/orders/{orderId}/payments/{paymentId}/failed", orderId, paymentId)
@@ -401,14 +407,14 @@ public class PaymentAttemptControllerTest {
                 .andExpect(jsonPath("$.provider").value("NONE"))
                 .andExpect(jsonPath("$.idempotencyKey").value(DEFAULT_IDEMPOTENCY_KEY))
                 .andExpect(jsonPath("$.status").value("FAILED"));
-        verify(paymentAttemptService).markAsFailed(orderId, paymentId, 500, "Internal error.");
+        verify(paymentAttemptTransitionService).markAsFailed(orderId, paymentId, 500, "Internal error.");
     }
 
     @Test
     public void markPaymentAsCancelled_ShouldReturn200() throws Exception {
         PaymentAttemptResponse paymentAttempt = createPaymentAttemptWithStatus(paymentId, orderId,
                 PaymentStatus.CANCELLED);
-        when(paymentAttemptService.markAsCancelled(orderId, paymentId)).thenReturn(paymentAttempt);
+        when(paymentAttemptTransitionService.markAsCancelled(orderId, paymentId)).thenReturn(paymentAttempt);
 
         mvc.perform(patch("/api/v1/orders/{orderId}/payments/{paymentId}/cancel", orderId, paymentId))
                 .andExpect(status().isOk())
@@ -417,7 +423,7 @@ public class PaymentAttemptControllerTest {
                 .andExpect(jsonPath("$.provider").value("NONE"))
                 .andExpect(jsonPath("$.idempotencyKey").value(DEFAULT_IDEMPOTENCY_KEY))
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
-        verify(paymentAttemptService).markAsCancelled(orderId, paymentId);
+        verify(paymentAttemptTransitionService).markAsCancelled(orderId, paymentId);
     }
 
     private static PaymentAttemptResponse createPaymentAttempt(UUID id, UUID orderId) {

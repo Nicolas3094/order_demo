@@ -44,8 +44,10 @@ import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentSucceededRequest;
+import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
@@ -57,7 +59,9 @@ class PaymentProviderReferenceIntegrationTest extends PostgresContainer {
     @Autowired
     private ObjectMapper objectMapper;
     @Autowired
-    private PaymentAttemptService paymentService;
+    private PaymentAttemptTransitionService paymentAttemptTransitionService;
+    @Autowired
+    private PaymentAttemptCreationService paymentAttemptCreationService;
     @MockitoSpyBean
     private PaymentAttemptRepository paymentRepository;
     @Autowired
@@ -96,7 +100,7 @@ class PaymentProviderReferenceIntegrationTest extends PostgresContainer {
         UUID firstPaymentId = createProcessingPayment(firstOrderId, PaymentProvider.STRIPE);
         UUID secondPaymentId = createProcessingPayment(secondOrderId, PaymentProvider.STRIPE);
         String providerReference = "shared-provider-ref";
-        paymentService.markAsSucceeded(firstOrderId, firstPaymentId, providerReference);
+        paymentAttemptTransitionService.markAsSucceeded(firstOrderId, firstPaymentId, providerReference);
         var firstPaymentBeforeRejection = paymentRepository.findById(firstPaymentId).orElseThrow();
         var secondPaymentBeforeRejection = paymentRepository.findById(secondPaymentId).orElseThrow();
         Long firstOrderVersion = orderRepository.findById(firstOrderId).orElseThrow().getVersion();
@@ -169,7 +173,7 @@ class PaymentProviderReferenceIntegrationTest extends PostgresContainer {
         UUID orderId = persistOrder(productId);
         UUID paymentId = createProcessingPayment(orderId, PaymentProvider.STRIPE);
         String providerReference = "same-payment-ref";
-        paymentService.markAsSucceeded(orderId, paymentId, providerReference);
+        paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, providerReference);
         var paymentBeforeRepetition = paymentRepository.findById(paymentId).orElseThrow();
         Long orderVersionBeforeRepetition = orderRepository.findById(orderId).orElseThrow().getVersion();
 
@@ -326,7 +330,7 @@ class PaymentProviderReferenceIntegrationTest extends PostgresContainer {
                 var processingPayment = paymentRepository.findById(paymentId).orElseThrow();
                 assertThat(processingPayment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
                 awaitPaymentReadBarrier(paymentReadBarrier);
-                paymentService.markAsSucceeded(orderId, paymentId, providerReference);
+                paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, providerReference);
             });
             return true;
         } catch (InvalidPaymentStateException | DataIntegrityViolationException referenceConflict) {
@@ -359,8 +363,8 @@ class PaymentProviderReferenceIntegrationTest extends PostgresContainer {
 
     private UUID createProcessingPayment(UUID orderId, PaymentProvider provider) {
         var createPaymentRequest = new CreatePaymentAttemptRequest(provider, UUID.randomUUID().toString());
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest);
-        paymentService.startProcessing(orderId, createdPaymentResponse.id());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest);
+        paymentAttemptTransitionService.startProcessing(orderId, createdPaymentResponse.id());
         return createdPaymentResponse.id();
     }
 

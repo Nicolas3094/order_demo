@@ -21,6 +21,8 @@ import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptReque
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentFailedRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentSucceededRequest;
+import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 
 import jakarta.validation.Valid;
 
@@ -31,21 +33,21 @@ public class PaymentAttemptController {
     private final PaymentAttemptService paymentAttemptService;
     private final OrderInternalApi orderInternalApi;
     private final CustomerAccessPolicy customerAccessPolicy;
+    private final PaymentAttemptCreationService paymentAttemptCreationService;
+    private final PaymentAttemptTransitionService paymentAttemptTransitionService;
 
-    public PaymentAttemptController(PaymentAttemptService paymentAttemptService, OrderInternalApi orderInternalApi,
-            CustomerAccessPolicy customerAccessPolicy) {
+    public PaymentAttemptController(
+            PaymentAttemptService paymentAttemptService,
+            OrderInternalApi orderInternalApi,
+            CustomerAccessPolicy customerAccessPolicy,
+            PaymentAttemptCreationService paymentAttemptCreationService,
+            PaymentAttemptTransitionService paymentAttemptTransitionService) {
         this.paymentAttemptService = paymentAttemptService;
         this.orderInternalApi = orderInternalApi;
         this.customerAccessPolicy = customerAccessPolicy;
+        this.paymentAttemptCreationService = paymentAttemptCreationService;
+        this.paymentAttemptTransitionService = paymentAttemptTransitionService;
     }
-
-    /*
-     * Payment Attempt endpoints.
-     *
-     * TODO: These state-transition endpoints are temporary and exist only for
-     * development/testing. In production they will be triggered exclusively by
-     * payment gateway webhooks (e.g. Stripe, Mercado Pago).
-     */
 
     @GetMapping
     public ResponseEntity<List<PaymentAttemptResponse>> getAllPayments(
@@ -82,7 +84,7 @@ public class PaymentAttemptController {
         customerAccessPolicy.requireVerifiedEmail(authenticatedUser);
 
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(paymentAttemptService.createPaymentAttempt(orderId, paymentRequest));
+                .body(paymentAttemptCreationService.createPaymentAttempt(orderId, paymentRequest));
     }
 
     // TODO: Replace manual state transition with payment gateway webhook. This
@@ -91,7 +93,7 @@ public class PaymentAttemptController {
     public ResponseEntity<PaymentAttemptResponse> startProcessing(
             @PathVariable UUID orderId,
             @PathVariable UUID paymentId) {
-        return ResponseEntity.ok(paymentAttemptService.startProcessing(orderId, paymentId));
+        return ResponseEntity.ok(paymentAttemptTransitionService.startProcessing(orderId, paymentId));
     }
 
     // TODO: Replace manual stat
@@ -103,7 +105,7 @@ public class PaymentAttemptController {
             @PathVariable UUID paymentId,
             @RequestBody PaymentSucceededRequest paymentSucceededRequest) {
         return ResponseEntity.ok(
-                paymentAttemptService.markAsSucceeded(
+                paymentAttemptTransitionService.markAsSucceeded(
                         orderId, paymentId,
                         paymentSucceededRequest.providerRef()));
     }
@@ -116,7 +118,7 @@ public class PaymentAttemptController {
             @PathVariable UUID paymentId,
             @RequestBody PaymentFailedRequest paymentFailedRequest) {
         return ResponseEntity.ok(
-                paymentAttemptService.markAsFailed(
+                paymentAttemptTransitionService.markAsFailed(
                         orderId, paymentId, paymentFailedRequest.code(),
                         paymentFailedRequest.errorMessage()));
     }
@@ -130,7 +132,7 @@ public class PaymentAttemptController {
 
         customerAccessPolicy.requireOwnerOrAdmin(authenticatedUser, orderResponse.customerId());
 
-        return ResponseEntity.ok(paymentAttemptService.markAsCancelled(orderId, paymentId));
+        return ResponseEntity.ok(paymentAttemptTransitionService.markAsCancelled(orderId, paymentId));
     }
 
 }

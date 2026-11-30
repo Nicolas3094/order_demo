@@ -27,6 +27,7 @@ import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptService;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
+import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
@@ -43,7 +44,7 @@ class OrderStateConcurrencyIntegrationTest extends PostgresContainer {
     @Autowired
     private ProductRepository productRepository;
     @Autowired
-    private PaymentAttemptService paymentService;
+    private PaymentAttemptCreationService paymentAttemptCreationService;
     @Autowired
     private PaymentAttemptRepository paymentRepository;
     @Autowired
@@ -108,7 +109,7 @@ class OrderStateConcurrencyIntegrationTest extends PostgresContainer {
 
         Throwable cancellationFailure = runWithStaleOrderSnapshot(orderId,
                 () -> orderService.cancelOrder(orderId),
-                () -> paymentService.createPaymentAttempt(orderId, createPaymentRequest));
+                () -> paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest));
 
         assertOptimisticLockFailure(cancellationFailure);
         assertPersistedOrder(orderId, OrderStatus.PAYMENT_IN_PROGRESS, initialVersion + 1);
@@ -129,7 +130,7 @@ class OrderStateConcurrencyIntegrationTest extends PostgresContainer {
         var createPaymentRequest = createPaymentRequest();
 
         Throwable checkoutFailure = runWithStaleOrderSnapshot(orderId,
-                () -> paymentService.createPaymentAttempt(orderId, createPaymentRequest),
+                () -> paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest),
                 () -> orderService.cancelOrder(orderId));
 
         assertOptimisticLockFailure(checkoutFailure);

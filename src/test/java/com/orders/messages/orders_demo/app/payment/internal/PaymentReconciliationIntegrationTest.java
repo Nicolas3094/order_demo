@@ -26,6 +26,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.test.context.TestPropertySource;
 import java.util.concurrent.CyclicBarrier;
+
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -43,11 +45,13 @@ import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
+import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderGateway;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderOutcome;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderResult;
 import com.orders.messages.orders_demo.app.payment.internal.reconciliation.PaymentReconciliationJob;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
@@ -63,7 +67,9 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
     private static final Duration PAYMENT_LIFETIME = Duration.ofMinutes(15);
 
     @Autowired
-    private PaymentAttemptService paymentService;
+    private PaymentAttemptTransitionService paymentAttemptTransitionService;
+    @Autowired
+    private PaymentAttemptCreationService paymentAttemptCreationService;
     @MockitoBean
     private PaymentProviderGateway paymentProviderGateway;
     @Autowired
@@ -104,9 +110,9 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
         productIds.add(productId);
         orderId = persistOrder();
         originalCreatePaymentRequest = createPaymentRequest();
-        paymentId = paymentService.createPaymentAttempt(orderId, originalCreatePaymentRequest).id();
+        paymentId = paymentAttemptCreationService.createPaymentAttempt(orderId, originalCreatePaymentRequest).id();
         setCreatedAt(paymentId, EVALUATION_TIME);
-        paymentService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
         setUpdatedAt(paymentId, EVALUATION_TIME.minus(PAYMENT_LIFETIME));
         initialPaymentVersion = paymentRepository.findById(paymentId).orElseThrow().getVersion();
         initialOrderVersion = orderRepository.findById(orderId).orElseThrow().getVersion();
@@ -233,7 +239,7 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldNotConsultProviderOrRestoreStockAgainForTerminalPayment() {
-        paymentService.markAsFailed(orderId, paymentId, 402, "Provider declined payment.");
+        paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Provider declined payment.");
         setUpdatedAt(paymentId, EVALUATION_TIME.minus(PAYMENT_LIFETIME));
         Long failedPaymentVersion = paymentRepository.findById(paymentId).orElseThrow().getVersion();
 
@@ -298,7 +304,7 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
     @Test
     void shouldPreserveWebhookSuccessCommittedWhileProviderLookupWasInProgress() {
         when(paymentProviderGateway.lookupPayment(any(), any(), any())).thenAnswer(invocation -> {
-            paymentService.markAsSucceeded(orderId, paymentId, "webhook-success");
+            paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "webhook-success");
             return failedProviderResult();
         });
 
@@ -412,9 +418,10 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
 
     private UUID persistAdditionalProcessingPayment() {
         UUID additionalOrderId = persistOrder();
-        UUID additionalPaymentId = paymentService.createPaymentAttempt(additionalOrderId, createPaymentRequest()).id();
+        UUID additionalPaymentId = paymentAttemptCreationService
+                .createPaymentAttempt(additionalOrderId, createPaymentRequest()).id();
         setCreatedAt(additionalPaymentId, EVALUATION_TIME);
-        paymentService.startProcessing(additionalOrderId, additionalPaymentId);
+        paymentAttemptTransitionService.startProcessing(additionalOrderId, additionalPaymentId);
         setUpdatedAt(additionalPaymentId, EVALUATION_TIME.minus(PAYMENT_LIFETIME));
         return additionalPaymentId;
     }

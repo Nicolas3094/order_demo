@@ -24,6 +24,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import java.util.concurrent.CyclicBarrier;
+
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.eq;
 
@@ -35,9 +37,11 @@ import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
+import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptExpirationService;
 import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentExpirationJob;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
@@ -48,7 +52,9 @@ class PaymentExpirationJobIntegrationTest extends PostgresContainer {
     private static final Duration PAYMENT_LIFETIME = Duration.ofMinutes(15);
 
     @Autowired
-    private PaymentAttemptService paymentService;
+    private PaymentAttemptTransitionService paymentAttemptTransitionService;
+    @Autowired
+    private PaymentAttemptCreationService paymentAttemptCreationService;
     @MockitoSpyBean
     private PaymentAttemptExpirationService paymentAttemptExpirationService;
     @Autowired
@@ -89,7 +95,7 @@ class PaymentExpirationJobIntegrationTest extends PostgresContainer {
         productIds.add(productId);
         orderId = persistOrder();
         originalCreatePaymentRequest = createPaymentRequest();
-        paymentId = paymentService.createPaymentAttempt(orderId, originalCreatePaymentRequest).id();
+        paymentId = paymentAttemptCreationService.createPaymentAttempt(orderId, originalCreatePaymentRequest).id();
         setCreatedAt(paymentId, EVALUATION_TIME);
         initialPaymentVersion = paymentRepository.findById(paymentId).orElseThrow().getVersion();
         initialOrderVersion = orderRepository.findById(orderId).orElseThrow().getVersion();
@@ -141,7 +147,7 @@ class PaymentExpirationJobIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldSkipProcessingAndKnownProviderReferenceWhileExpiringEligiblePayments() {
-        paymentService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
         setCreatedAt(paymentId, EVALUATION_TIME.minus(PAYMENT_LIFETIME));
         UUID knownReferencePaymentId = persistAdditionalDuePayment();
         transactionTemplate.executeWithoutResult(status -> entityManager.createNativeQuery(
@@ -241,7 +247,8 @@ class PaymentExpirationJobIntegrationTest extends PostgresContainer {
 
     private UUID persistAdditionalDuePayment() {
         UUID additionalOrderId = persistOrder();
-        UUID additionalPaymentId = paymentService.createPaymentAttempt(additionalOrderId, createPaymentRequest()).id();
+        UUID additionalPaymentId = paymentAttemptCreationService
+                .createPaymentAttempt(additionalOrderId, createPaymentRequest()).id();
         setCreatedAt(additionalPaymentId, EVALUATION_TIME.minus(PAYMENT_LIFETIME));
         return additionalPaymentId;
     }

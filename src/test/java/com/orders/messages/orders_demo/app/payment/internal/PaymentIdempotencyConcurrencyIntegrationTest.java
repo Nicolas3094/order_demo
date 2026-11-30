@@ -38,14 +38,18 @@ import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrde
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentFailedRequest;
+import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
 class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
     @Autowired
-    private PaymentAttemptService paymentService;
+    private PaymentAttemptTransitionService paymentAttemptTransitionService;
+    @Autowired
+    private PaymentAttemptCreationService paymentAttemptCreationService;
     @MockitoSpyBean
     private PaymentAttemptRepository paymentRepository;
     @Autowired
@@ -87,8 +91,8 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
         synchronizeInitialIdempotencyReads(createPaymentRequest.idempotencyKey());
 
         var creationResults = performConcurrently(
-                () -> paymentService.createPaymentAttempt(orderId, createPaymentRequest),
-                () -> paymentService.createPaymentAttempt(orderId, createPaymentRequest));
+                () -> paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest),
+                () -> paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest));
 
         var creationResponses = requireSuccessfulResponses(creationResults);
         var persistedPayments = paymentRepository.findByOrderId(orderId);
@@ -122,8 +126,8 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
         synchronizeInitialIdempotencyReads(createPaymentRequest.idempotencyKey());
 
         var creationResults = performConcurrently(
-                () -> paymentService.createPaymentAttempt(firstOrderId, createPaymentRequest),
-                () -> paymentService.createPaymentAttempt(secondOrderId, createPaymentRequest));
+                () -> paymentAttemptCreationService.createPaymentAttempt(firstOrderId, createPaymentRequest),
+                () -> paymentAttemptCreationService.createPaymentAttempt(secondOrderId, createPaymentRequest));
 
         var createdPaymentResponse = requireSingleSuccessfulResponse(creationResults);
         assertThat(requireSingleFailure(creationResults))
@@ -162,8 +166,8 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
         synchronizeInitialPaymentReads(paymentId);
 
         var successResults = performConcurrently(
-                () -> paymentService.markAsSucceeded(orderId, paymentId, providerReference),
-                () -> paymentService.markAsSucceeded(orderId, paymentId, providerReference));
+                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, providerReference),
+                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, providerReference));
 
         var successResponses = requireSuccessfulResponses(successResults);
         assertThat(successResponses).extracting(PaymentAttemptResponse::id).containsOnly(paymentId);
@@ -194,9 +198,9 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
         synchronizeInitialPaymentReads(paymentId);
 
         var failureResults = performConcurrently(
-                () -> paymentService.markAsFailed(
+                () -> paymentAttemptTransitionService.markAsFailed(
                         orderId, paymentId, paymentFailedRequest.code(), paymentFailedRequest.errorMessage()),
-                () -> paymentService.markAsFailed(
+                () -> paymentAttemptTransitionService.markAsFailed(
                         orderId, paymentId, paymentFailedRequest.code(), paymentFailedRequest.errorMessage()));
 
         var failureResponses = requireSuccessfulResponses(failureResults);
@@ -232,8 +236,8 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
         synchronizeInitialPaymentReads(paymentId);
 
         var successResults = performConcurrently(
-                () -> paymentService.markAsSucceeded(orderId, paymentId, firstProviderReference),
-                () -> paymentService.markAsSucceeded(orderId, paymentId, secondProviderReference));
+                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, firstProviderReference),
+                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, secondProviderReference));
 
         var succeededPaymentResponse = requireSingleSuccessfulResponse(successResults);
         assertThat(requireSingleFailure(successResults)).isInstanceOfAny(
@@ -266,9 +270,9 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
         synchronizeInitialPaymentReads(paymentId);
 
         var failureResults = performConcurrently(
-                () -> paymentService.markAsFailed(
+                () -> paymentAttemptTransitionService.markAsFailed(
                         orderId, paymentId, firstFailureRequest.code(), firstFailureRequest.errorMessage()),
-                () -> paymentService.markAsFailed(
+                () -> paymentAttemptTransitionService.markAsFailed(
                         orderId, paymentId, secondFailureRequest.code(), secondFailureRequest.errorMessage()));
 
         var failedPaymentResponse = requireSingleSuccessfulResponse(failureResults);
@@ -374,8 +378,9 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
     }
 
     private UUID createProcessingPayment(UUID orderId) {
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
-        paymentService.startProcessing(orderId, createdPaymentResponse.id());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
+        paymentAttemptTransitionService.startProcessing(orderId, createdPaymentResponse.id());
         return createdPaymentResponse.id();
     }
 

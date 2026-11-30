@@ -20,17 +20,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
-import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptService;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderGateway;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderResult;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 
 @Component
 public class PaymentReconciliationJob {
     private static final Logger logger = LoggerFactory.getLogger(PaymentReconciliationJob.class);
 
     private final PaymentAttemptRepository paymentRepository;
-    private final PaymentAttemptService paymentService;
+    private final PaymentAttemptTransitionService paymentAttemptTransitionService;
     private final ObjectProvider<PaymentProviderGateway> providerGateway;
     private final Clock clock;
     private final Duration processingTimeout;
@@ -39,8 +39,10 @@ public class PaymentReconciliationJob {
     private final TransactionTemplate outcomeTransaction;
 
     public PaymentReconciliationJob(PaymentAttemptRepository paymentRepository,
-            PaymentAttemptService paymentService, ObjectProvider<PaymentProviderGateway> providerGateway,
-            PlatformTransactionManager transactionManager, Clock clock,
+            PaymentAttemptTransitionService paymentAttemptTransitionService,
+            ObjectProvider<PaymentProviderGateway> providerGateway,
+            PlatformTransactionManager transactionManager,
+            Clock clock,
             @Value("${payments.reconciliation.processing-timeout:PT15M}") Duration processingTimeout,
             @Value("${payments.reconciliation.batch-size:100}") int batchSize) {
         if (processingTimeout.isNegative() || processingTimeout.isZero()) {
@@ -50,7 +52,7 @@ public class PaymentReconciliationJob {
             throw new IllegalArgumentException("Payment reconciliation batch size must be positive.");
         }
         this.paymentRepository = paymentRepository;
-        this.paymentService = paymentService;
+        this.paymentAttemptTransitionService = paymentAttemptTransitionService;
         this.providerGateway = providerGateway;
         this.clock = clock;
         this.processingTimeout = processingTimeout;
@@ -114,11 +116,13 @@ public class PaymentReconciliationJob {
             }
             // Re-read after the remote lookup; @Version also protects changes that race with this transaction.
             switch (providerResult.outcome()) {
-                case SUCCEEDED -> paymentService.markAsSucceeded(currentPayment.getOrderId(), paymentId,
-                        providerResult.providerRef());
-                case FAILED -> paymentService.markAsFailed(currentPayment.getOrderId(), paymentId,
+                case SUCCEEDED ->
+                    paymentAttemptTransitionService.markAsSucceeded(currentPayment.getOrderId(), paymentId,
+                            providerResult.providerRef());
+                case FAILED -> paymentAttemptTransitionService.markAsFailed(currentPayment.getOrderId(), paymentId,
                         providerResult.failureCode(), providerResult.failureMessage());
-                case CANCELLED -> paymentService.markAsCancelled(currentPayment.getOrderId(), paymentId);
+                case CANCELLED ->
+                    paymentAttemptTransitionService.markAsCancelled(currentPayment.getOrderId(), paymentId);
                 default -> throw new IllegalStateException("Provider outcome is not terminal.");
             }
         });

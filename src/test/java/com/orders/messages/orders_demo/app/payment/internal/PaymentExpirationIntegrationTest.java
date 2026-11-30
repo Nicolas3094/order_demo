@@ -38,9 +38,11 @@ import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
+import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptExpirationService;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.orders.messages.orders_demo.app.product.internal.exceptions.ProductNotFoundException;
@@ -50,7 +52,9 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
     private static final Duration PAYMENT_LIFETIME = Duration.ofMinutes(15);
 
     @Autowired
-    private PaymentAttemptService paymentService;
+    private PaymentAttemptTransitionService paymentAttemptTransitionService;
+    @Autowired
+    private PaymentAttemptCreationService paymentAttemptCreationService;
     @Autowired
     private PaymentAttemptExpirationService paymentAttemptExpirationService;
     @Autowired
@@ -89,7 +93,7 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
         productIds.add(productId);
         orderId = persistOrder();
         originalCreatePaymentRequest = createPaymentRequest();
-        paymentId = paymentService.createPaymentAttempt(orderId, originalCreatePaymentRequest).id();
+        paymentId = paymentAttemptCreationService.createPaymentAttempt(orderId, originalCreatePaymentRequest).id();
         setCreatedAt(paymentId, EVALUATION_TIME);
         initialPaymentVersion = paymentRepository.findById(paymentId).orElseThrow().getVersion();
         initialOrderVersion = orderRepository.findById(orderId).orElseThrow().getVersion();
@@ -136,7 +140,7 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
                 .isEqualTo(initialPaymentVersion + 1);
         assertThat(orderRepository.findById(orderId).orElseThrow().getVersion()).isEqualTo(initialOrderVersion + 1);
         assertThat(paymentRepository.findByOrderId(orderId)).hasSize(1);
-        assertThatThrownBy(() -> paymentService.startProcessing(orderId, paymentId))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.startProcessing(orderId, paymentId))
                 .isInstanceOfAny(InvalidPaymentStateException.class, InvalidOrderStateException.class);
     }
 
@@ -155,7 +159,7 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldNotAutomaticallyExpireProcessingPaymentWithUnknownProviderOutcome() {
-        paymentService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
         Long processingVersion = paymentRepository.findById(paymentId).orElseThrow().getVersion();
         setCreatedAt(paymentId, EVALUATION_TIME.minus(Duration.ofHours(1)));
 
@@ -186,8 +190,8 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldKeepSucceededPaymentAndPaidOrderUnchangedWhenExpirationRuns() {
-        paymentService.startProcessing(orderId, paymentId);
-        paymentService.markAsSucceeded(orderId, paymentId, "paid-provider-reference");
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "paid-provider-reference");
         Long succeededVersion = paymentRepository.findById(paymentId).orElseThrow().getVersion();
         Long paidOrderVersion = orderRepository.findById(orderId).orElseThrow().getVersion();
         setCreatedAt(paymentId, EVALUATION_TIME.minus(Duration.ofHours(1)));
@@ -202,8 +206,8 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldNotRestoreStockAgainForFailedPaymentWhenExpirationRuns() {
-        paymentService.startProcessing(orderId, paymentId);
-        paymentService.markAsFailed(orderId, paymentId, 402, "Declined");
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Declined");
         Long failedVersion = paymentRepository.findById(paymentId).orElseThrow().getVersion();
         Long pendingOrderVersion = orderRepository.findById(orderId).orElseThrow().getVersion();
         setCreatedAt(paymentId, EVALUATION_TIME.minus(Duration.ofHours(1)));
@@ -218,7 +222,7 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldNotRestoreStockAgainForCancelledPaymentWhenExpirationRuns() {
-        paymentService.markAsCancelled(orderId, paymentId);
+        paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
         Long cancelledVersion = paymentRepository.findById(paymentId).orElseThrow().getVersion();
         Long pendingOrderVersion = orderRepository.findById(orderId).orElseThrow().getVersion();
         setCreatedAt(paymentId, EVALUATION_TIME.minus(Duration.ofHours(1)));
@@ -254,7 +258,7 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
         assertThat(paymentAttemptExpirationService.expirePaymentAttemptIfDue(paymentId, EVALUATION_TIME)).isTrue();
 
         var newCreatePaymentRequest = createPaymentRequest();
-        var newPaymentResponse = paymentService.createPaymentAttempt(orderId, newCreatePaymentRequest);
+        var newPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId, newCreatePaymentRequest);
 
         assertThat(newPaymentResponse.id()).isNotEqualTo(paymentId);
         assertThat(newPaymentResponse.orderId()).isEqualTo(orderId);
@@ -271,7 +275,8 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
         setCreatedAt(paymentId, EVALUATION_TIME.minus(PAYMENT_LIFETIME));
         assertThat(paymentAttemptExpirationService.expirePaymentAttemptIfDue(paymentId, EVALUATION_TIME)).isTrue();
 
-        var repeatedPaymentResponse = paymentService.createPaymentAttempt(orderId, originalCreatePaymentRequest);
+        var repeatedPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                originalCreatePaymentRequest);
 
         assertThat(repeatedPaymentResponse.id()).isEqualTo(paymentId);
         assertThat(repeatedPaymentResponse.status()).isEqualTo(PaymentStatus.CANCELLED);
@@ -323,7 +328,8 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
     @Test
     void shouldExpireOnlyRequestedPaymentWithoutTouchingAnotherEligibleReservation() {
         UUID otherOrderId = persistOrder();
-        UUID otherPaymentId = paymentService.createPaymentAttempt(otherOrderId, createPaymentRequest()).id();
+        UUID otherPaymentId = paymentAttemptCreationService.createPaymentAttempt(otherOrderId, createPaymentRequest())
+                .id();
         setCreatedAt(paymentId, EVALUATION_TIME.minus(PAYMENT_LIFETIME));
         setCreatedAt(otherPaymentId, EVALUATION_TIME.minus(PAYMENT_LIFETIME));
         Long otherPaymentVersion = paymentRepository.findById(otherPaymentId).orElseThrow().getVersion();
@@ -345,7 +351,7 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
     void shouldAllowStartingProcessingImmediatelyBeforePaymentDeadline() {
         setCreatedAt(paymentId, EVALUATION_TIME.minus(PAYMENT_LIFETIME).plusSeconds(1));
 
-        var processingPaymentResponse = paymentService.startProcessing(orderId, paymentId);
+        var processingPaymentResponse = paymentAttemptTransitionService.startProcessing(orderId, paymentId);
 
         assertThat(processingPaymentResponse.status()).isEqualTo(PaymentStatus.PROCESSING);
         assertPaymentOrderAndStock(PaymentStatus.PROCESSING, OrderStatus.PAYMENT_IN_PROGRESS, 3L);
@@ -358,7 +364,7 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
     void shouldRejectStartingProcessingAtOrAfterPaymentDeadlineWithoutChangingReservation(long paymentAgeInSeconds) {
         setCreatedAt(paymentId, EVALUATION_TIME.minusSeconds(paymentAgeInSeconds));
 
-        assertThatThrownBy(() -> paymentService.startProcessing(orderId, paymentId))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.startProcessing(orderId, paymentId))
                 .isInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Expired payment attempts cannot start processing.");
 
@@ -379,7 +385,7 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
                     () -> expireAfterProcessingCommits(deadline, expirationSnapshotRead, processingCommitted));
             awaitSignal(expirationSnapshotRead, "Expiration must read CREATED before processing starts");
 
-            paymentService.startProcessing(orderId, paymentId);
+            paymentAttemptTransitionService.startProcessing(orderId, paymentId);
             when(clock.instant()).thenReturn(deadline);
             processingCommitted.countDown();
 
@@ -404,7 +410,7 @@ class PaymentExpirationIntegrationTest extends PostgresContainer {
 
         try {
             var processingFuture = paymentExecutor.submit(() -> transactionTemplate.executeWithoutResult(status -> {
-                paymentService.startProcessing(orderId, paymentId);
+                paymentAttemptTransitionService.startProcessing(orderId, paymentId);
                 processingReady.countDown();
                 awaitSignal(expirationCommitted, "Expiration must commit before the processing update is flushed");
                 entityManager.flush();

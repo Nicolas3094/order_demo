@@ -20,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -40,7 +41,9 @@ import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptReque
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentFailedRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentSucceededRequest;
+import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
@@ -69,7 +72,9 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Autowired
     private AccessTokenService accessTokenService;
     @Autowired
-    private PaymentAttemptService paymentAttemptService;
+    private PaymentAttemptTransitionService paymentAttemptTransitionService;
+    @Autowired
+    private PaymentAttemptCreationService paymentAttemptCreationService;
 
     private final List<UUID> accountIds = new ArrayList<>();
     private final List<UUID> customerIds = new ArrayList<>();
@@ -357,7 +362,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Test
     void shouldRejectOwnerMarkingPaymentSucceededWithRealToken() throws Exception {
         var paymentResponse = createPaymentForOwner();
-        paymentAttemptService.startProcessing(orderId, paymentResponse.id());
+        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.id());
         var initialCheckoutState = readCheckoutState(orderId);
 
         mockMvc.perform(patch(BASE_PATH + "/{paymentId}/succeeded", orderId, paymentResponse.id())
@@ -372,7 +377,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Test
     void shouldRejectAnotherCustomerMarkingPaymentSucceededWithRealToken() throws Exception {
         var paymentResponse = createPaymentForOwner();
-        paymentAttemptService.startProcessing(orderId, paymentResponse.id());
+        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.id());
         var initialCheckoutState = readCheckoutState(orderId);
 
         mockMvc.perform(patch(BASE_PATH + "/{paymentId}/succeeded", orderId, paymentResponse.id())
@@ -387,7 +392,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Test
     void shouldAllowAdministratorMarkingPaymentSucceededWithRealToken() throws Exception {
         var paymentResponse = createPaymentForOwner();
-        paymentAttemptService.startProcessing(orderId, paymentResponse.id());
+        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.id());
 
         mockMvc.perform(patch(BASE_PATH + "/{paymentId}/succeeded", orderId, paymentResponse.id())
                 .header(HttpHeaders.AUTHORIZATION, adminAuthorization)
@@ -405,7 +410,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Test
     void shouldRejectOwnerMarkingPaymentFailedWithRealToken() throws Exception {
         var paymentResponse = createPaymentForOwner();
-        paymentAttemptService.startProcessing(orderId, paymentResponse.id());
+        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.id());
         var initialCheckoutState = readCheckoutState(orderId);
 
         mockMvc.perform(patch(BASE_PATH + "/{paymentId}/failed", orderId, paymentResponse.id())
@@ -420,7 +425,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Test
     void shouldRejectAnotherCustomerMarkingPaymentFailedWithRealToken() throws Exception {
         var paymentResponse = createPaymentForOwner();
-        paymentAttemptService.startProcessing(orderId, paymentResponse.id());
+        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.id());
         var initialCheckoutState = readCheckoutState(orderId);
 
         mockMvc.perform(patch(BASE_PATH + "/{paymentId}/failed", orderId, paymentResponse.id())
@@ -435,7 +440,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     @Test
     void shouldAllowAdministratorMarkingPaymentFailedWithRealToken() throws Exception {
         var paymentResponse = createPaymentForOwner();
-        paymentAttemptService.startProcessing(orderId, paymentResponse.id());
+        paymentAttemptTransitionService.startProcessing(orderId, paymentResponse.id());
 
         mockMvc.perform(patch(BASE_PATH + "/{paymentId}/failed", orderId, paymentResponse.id())
                 .header(HttpHeaders.AUTHORIZATION, adminAuthorization)
@@ -458,7 +463,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     void shouldRejectReadingAnotherOrdersPaymentUnderOwnedOrderPath() throws Exception {
         var ownerPaymentResponse = createPaymentForOwner();
         UUID anotherOrderId = persistOrderWithItems(otherCustomerAccount.getCustomerId());
-        var anotherPaymentResponse = paymentAttemptService.createPaymentAttempt(anotherOrderId,
+        var anotherPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(anotherOrderId,
                 createPaymentAttemptRequest());
         var initialOwnerCheckoutState = readCheckoutState(orderId);
         var initialOtherCheckoutState = readCheckoutState(anotherOrderId);
@@ -476,7 +481,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     void shouldRejectCancellingAnotherOrdersPaymentUnderOwnedOrderPathWithoutRestoringStock() throws Exception {
         createPaymentForOwner();
         UUID anotherOrderId = persistOrderWithItems(otherCustomerAccount.getCustomerId());
-        var anotherPaymentResponse = paymentAttemptService.createPaymentAttempt(anotherOrderId,
+        var anotherPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(anotherOrderId,
                 createPaymentAttemptRequest());
         var initialOwnerCheckoutState = readCheckoutState(orderId);
         var initialOtherCheckoutState = readCheckoutState(anotherOrderId);
@@ -549,7 +554,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     }
 
     private PaymentAttemptResponse createPaymentForOwner() {
-        return paymentAttemptService.createPaymentAttempt(orderId, createPaymentAttemptRequest());
+        return paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentAttemptRequest());
     }
 
     private CheckoutState readCheckoutState(UUID persistedOrderId) {

@@ -30,8 +30,10 @@ import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
+import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.orders.messages.orders_demo.app.product.internal.exceptions.InvalidProductException;
@@ -40,7 +42,9 @@ import com.orders.messages.orders_demo.app.product.internal.exceptions.ProductNo
 
 class PaymentStockReservationIntegrationTest extends PostgresContainer {
     @Autowired
-    private PaymentAttemptService paymentService;
+    private PaymentAttemptTransitionService paymentAttemptTransitionService;
+    @Autowired
+    private PaymentAttemptCreationService paymentAttemptCreationService;
     @Autowired
     private PaymentAttemptRepository paymentRepository;
     @Autowired
@@ -76,8 +80,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
         UUID orderId = persistOrder("SKU-A", 2L);
         var createPaymentRequest = createPaymentRequest();
 
-        var firstPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest);
-        var repeatedPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest);
+        var firstPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest);
+        var repeatedPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest);
 
         assertThat(repeatedPaymentResponse.id()).isEqualTo(firstPaymentResponse.id());
         assertThat(readAvailableStock(productId)).isEqualTo(3L);
@@ -91,7 +95,7 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
         UUID productId = persistProduct("SKU-A", 1L);
         UUID orderId = persistOrder("SKU-A", 2L);
 
-        assertThatThrownBy(() -> paymentService.createPaymentAttempt(orderId, createPaymentRequest()))
+        assertThatThrownBy(() -> paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest()))
                 .isInstanceOf(InvalidProductException.class);
 
         assertThat(readAvailableStock(productId)).isEqualTo(1L);
@@ -110,7 +114,7 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
             orderRepository.saveAndFlush(persistedOrder);
         });
 
-        assertThatThrownBy(() -> paymentService.createPaymentAttempt(orderId, createPaymentRequest()))
+        assertThatThrownBy(() -> paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest()))
                 .isInstanceOf(InvalidProductException.class);
 
         assertThat(readAvailableStock(firstProductId)).isEqualTo(5L);
@@ -125,7 +129,7 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
         UUID orderId = persistOrder("SKU-A", 2L);
 
         assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
-            paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+            paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest());
             entityManager.flush();
             entityManager.clear();
             assertThat(readAvailableStock(productId)).isEqualTo(3L);
@@ -145,8 +149,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
         UUID orderId = persistOrder("SKU-A", 2L);
         UUID paymentId = persistReservedPayment(orderId);
 
-        paymentService.markAsFailed(orderId, paymentId, 402, "Declined");
-        paymentService.markAsFailed(orderId, paymentId, 402, "Declined");
+        paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Declined");
+        paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Declined");
 
         assertThat(readAvailableStock(productId)).isEqualTo(5L);
         assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
@@ -161,7 +165,7 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
         UUID orderId = persistOrder("SKU-A", 2L);
         UUID paymentId = persistReservedPayment(orderId);
 
-        paymentService.markAsCancelled(orderId, paymentId);
+        paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
 
         assertThat(readAvailableStock(productId)).isEqualTo(5L);
         assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
@@ -176,8 +180,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
         UUID orderId = persistOrder("SKU-A", 2L);
         UUID paymentId = persistReservedPayment(orderId);
 
-        paymentService.markAsSucceeded(orderId, paymentId, "ref-stock");
-        paymentService.markAsSucceeded(orderId, paymentId, "ref-stock");
+        paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "ref-stock");
+        paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "ref-stock");
 
         assertThat(readAvailableStock(productId)).isEqualTo(3L);
         assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAID);
@@ -196,7 +200,7 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
         });
         var createPaymentRequest = createPaymentRequest();
 
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest);
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest);
 
         assertThat(createdPaymentResponse.amount()).isEqualByComparingTo("500.00");
         assertThat(readAvailableStock(firstProductId)).isEqualTo(3L);
@@ -213,7 +217,7 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
         var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, "K".repeat(65));
         Long initialOrderVersion = orderRepository.findById(orderId).orElseThrow().getVersion();
 
-        assertThatThrownBy(() -> paymentService.createPaymentAttempt(orderId, createPaymentRequest))
+        assertThatThrownBy(() -> paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
         assertThat(readAvailableStock(productId)).isEqualTo(5L);
@@ -296,7 +300,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldRejectStaleProcessingWhenPaymentIsCancelledConcurrentlyWithoutReservingStockAgain() throws Exception {
         UUID productId = persistProduct("SKU-PAYMENT-RACE", 5L);
         UUID orderId = persistOrder("SKU-PAYMENT-RACE", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
         assertThat(readAvailableStock(productId)).isEqualTo(3L);
 
@@ -315,12 +320,12 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
                 awaitPaymentSignal(cancellationCommitted, "Cancellation must commit before processing is attempted");
 
                 // @Version debe rechazar la escritura aunque los objetos conserven el estado anterior.
-                paymentService.startProcessing(orderId, paymentId);
+                paymentAttemptTransitionService.startProcessing(orderId, paymentId);
                 entityManager.flush();
             }));
             awaitPaymentSignal(paymentSnapshotRead, "Payment and order must be read before cancellation");
 
-            paymentService.markAsCancelled(orderId, paymentId);
+            paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
             cancellationCommitted.countDown();
 
             Throwable processingFailure = catchThrowable(() -> processingFuture.get(20, TimeUnit.SECONDS));
@@ -344,11 +349,12 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldRejectRepeatedCancellationWithoutReleasingReservedStockTwice() {
         UUID productId = persistProduct("SKU-REPEATED-CANCELLATION", 5L);
         UUID orderId = persistOrder("SKU-REPEATED-CANCELLATION", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
-        paymentService.markAsCancelled(orderId, paymentId);
+        paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
 
-        assertThatThrownBy(() -> paymentService.markAsCancelled(orderId, paymentId))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsCancelled(orderId, paymentId))
                 .isInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Only created or processing payments can be cancelled.");
 
@@ -362,11 +368,12 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldRollBackCancellationAndStockRestorationWhenCallerFails() {
         UUID productId = persistProduct("SKU-CANCELLATION-ROLLBACK", 5L);
         UUID orderId = persistOrder("SKU-CANCELLATION-ROLLBACK", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
 
         assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
-            paymentService.markAsCancelled(orderId, paymentId);
+            paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
             entityManager.flush();
             entityManager.clear();
             assertThat(readAvailableStock(productId)).isEqualTo(5L);
@@ -387,11 +394,12 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldRollBackCancellationWhenReservedProductNoLongerExists() {
         UUID productId = persistProduct("SKU-MISSING-ON-CANCEL", 5L);
         UUID orderId = persistOrder("SKU-MISSING-ON-CANCEL", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
         productRepository.deleteById(productId);
 
-        assertThatThrownBy(() -> paymentService.markAsCancelled(orderId, paymentId))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsCancelled(orderId, paymentId))
                 .isInstanceOf(ProductNotFoundException.class);
 
         assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.CREATED);
@@ -405,7 +413,8 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldRejectStaleCancellationAfterProcessingCommitsAndAllowFreshRetry() throws Exception {
         UUID productId = persistProduct("SKU-PROCESSING-FIRST", 5L);
         UUID orderId = persistOrder("SKU-PROCESSING-FIRST", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
         Long initialPaymentVersion = paymentRepository.findById(paymentId).orElseThrow().getVersion();
         var cancellationSnapshotRead = new CountDownLatch(1);
@@ -418,12 +427,12 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
                 assertThat(paymentBeforeProcessing.getStatus()).isEqualTo(PaymentStatus.CREATED);
                 cancellationSnapshotRead.countDown();
                 awaitPaymentSignal(processingCommitted, "Processing must commit before cancellation is attempted");
-                paymentService.markAsCancelled(orderId, paymentId);
+                paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
                 entityManager.flush();
             }));
             awaitPaymentSignal(cancellationSnapshotRead, "Payment must be read before processing starts");
 
-            paymentService.startProcessing(orderId, paymentId);
+            paymentAttemptTransitionService.startProcessing(orderId, paymentId);
             processingCommitted.countDown();
             Throwable cancellationFailure = catchThrowable(() -> cancellationFuture.get(20, TimeUnit.SECONDS));
 
@@ -435,7 +444,7 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
                     .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
             assertThat(readAvailableStock(productId)).isEqualTo(3L);
 
-            var cancelledPaymentResponse = paymentService.markAsCancelled(orderId, paymentId);
+            var cancelledPaymentResponse = paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
 
             assertThat(cancelledPaymentResponse.status()).isEqualTo(PaymentStatus.CANCELLED);
             assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
@@ -453,9 +462,10 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldRejectStaleSuccessAfterCancellationCommitsAndKeepRestoredStock() throws Exception {
         UUID productId = persistProduct("SKU-CANCEL-BEFORE-SUCCESS", 5L);
         UUID orderId = persistOrder("SKU-CANCEL-BEFORE-SUCCESS", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
-        paymentService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
         var successSnapshotRead = new CountDownLatch(1);
         var cancellationCommitted = new CountDownLatch(1);
         var paymentExecutor = Executors.newSingleThreadExecutor();
@@ -469,12 +479,12 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
                 successSnapshotRead.countDown();
                 awaitPaymentSignal(cancellationCommitted, "Cancellation must commit before success is attempted");
 
-                paymentService.markAsSucceeded(orderId, paymentId, "stale-success-ref");
+                paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "stale-success-ref");
                 entityManager.flush();
             }));
             awaitPaymentSignal(successSnapshotRead, "Payment and order must be read before cancellation");
 
-            paymentService.markAsCancelled(orderId, paymentId);
+            paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
             cancellationCommitted.countDown();
             Throwable successFailure = catchThrowable(() -> successFuture.get(20, TimeUnit.SECONDS));
 
@@ -497,9 +507,10 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldRejectStaleCancellationAfterSuccessCommitsAndKeepReservedStock() throws Exception {
         UUID productId = persistProduct("SKU-SUCCESS-BEFORE-CANCEL", 5L);
         UUID orderId = persistOrder("SKU-SUCCESS-BEFORE-CANCEL", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
-        paymentService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
         var cancellationSnapshotRead = new CountDownLatch(1);
         var successCommitted = new CountDownLatch(1);
         var paymentExecutor = Executors.newSingleThreadExecutor();
@@ -513,12 +524,12 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
                 cancellationSnapshotRead.countDown();
                 awaitPaymentSignal(successCommitted, "Success must commit before cancellation is attempted");
 
-                paymentService.markAsCancelled(orderId, paymentId);
+                paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
                 entityManager.flush();
             }));
             awaitPaymentSignal(cancellationSnapshotRead, "Payment and order must be read before success");
 
-            paymentService.markAsSucceeded(orderId, paymentId, "committed-success-ref");
+            paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "committed-success-ref");
             successCommitted.countDown();
             Throwable cancellationFailure = catchThrowable(() -> cancellationFuture.get(20, TimeUnit.SECONDS));
 
@@ -540,11 +551,12 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldKeepProcessingPaymentAndReservedStockWhenSuccessReferenceCannotBePersisted() {
         UUID productId = persistProduct("SKU-INVALID-SUCCESS-REF", 5L);
         UUID orderId = persistOrder("SKU-INVALID-SUCCESS-REF", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
-        paymentService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
 
-        assertThatThrownBy(() -> paymentService.markAsSucceeded(orderId, paymentId, "R".repeat(101)))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "R".repeat(101)))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
         var processingPayment = paymentRepository.findById(paymentId).orElseThrow();
@@ -559,9 +571,10 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldRejectStaleFailureAfterCancellationCommitsWithoutRestoringStockTwice() throws Exception {
         UUID productId = persistProduct("SKU-CANCEL-BEFORE-FAILURE", 5L);
         UUID orderId = persistOrder("SKU-CANCEL-BEFORE-FAILURE", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
-        paymentService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
         var paymentSnapshotRead = new CountDownLatch(1);
         var cancellationCommitted = new CountDownLatch(1);
         var paymentExecutor = Executors.newSingleThreadExecutor();
@@ -575,12 +588,12 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
                 paymentSnapshotRead.countDown();
                 awaitPaymentSignal(cancellationCommitted, "Committed transition must precede the stale update");
 
-                paymentService.markAsFailed(orderId, paymentId, 402, "Declined");
+                paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Declined");
                 entityManager.flush();
             }));
             awaitPaymentSignal(paymentSnapshotRead, "Payment and order must be read before the competing transition");
 
-            paymentService.markAsCancelled(orderId, paymentId);
+            paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
             cancellationCommitted.countDown();
             Throwable failureFailure = catchThrowable(() -> failureFuture.get(20, TimeUnit.SECONDS));
 
@@ -605,9 +618,10 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldRejectStaleFailureAfterSuccessCommitsAndKeepReservedStock() throws Exception {
         UUID productId = persistProduct("SKU-SUCCESS-BEFORE-FAILURE", 5L);
         UUID orderId = persistOrder("SKU-SUCCESS-BEFORE-FAILURE", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
-        paymentService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
         var paymentSnapshotRead = new CountDownLatch(1);
         var successCommitted = new CountDownLatch(1);
         var paymentExecutor = Executors.newSingleThreadExecutor();
@@ -621,12 +635,12 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
                 paymentSnapshotRead.countDown();
                 awaitPaymentSignal(successCommitted, "Committed transition must precede the stale update");
 
-                paymentService.markAsFailed(orderId, paymentId, 402, "Declined");
+                paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Declined");
                 entityManager.flush();
             }));
             awaitPaymentSignal(paymentSnapshotRead, "Payment and order must be read before the competing transition");
 
-            paymentService.markAsSucceeded(orderId, paymentId, "committed-success-ref");
+            paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "committed-success-ref");
             successCommitted.countDown();
             Throwable failureFailure = catchThrowable(() -> failureFuture.get(20, TimeUnit.SECONDS));
 
@@ -650,9 +664,10 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldRejectStaleSuccessAfterFailureCommitsAndKeepRestoredStock() throws Exception {
         UUID productId = persistProduct("SKU-FAILURE-BEFORE-SUCCESS", 5L);
         UUID orderId = persistOrder("SKU-FAILURE-BEFORE-SUCCESS", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
-        paymentService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
         var paymentSnapshotRead = new CountDownLatch(1);
         var failureCommitted = new CountDownLatch(1);
         var paymentExecutor = Executors.newSingleThreadExecutor();
@@ -666,12 +681,12 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
                 paymentSnapshotRead.countDown();
                 awaitPaymentSignal(failureCommitted, "Committed transition must precede the stale update");
 
-                paymentService.markAsSucceeded(orderId, paymentId, "stale-success-ref");
+                paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "stale-success-ref");
                 entityManager.flush();
             }));
             awaitPaymentSignal(paymentSnapshotRead, "Payment and order must be read before the competing transition");
 
-            paymentService.markAsFailed(orderId, paymentId, 402, "Declined");
+            paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Declined");
             failureCommitted.countDown();
             Throwable successFailure = catchThrowable(() -> successFuture.get(20, TimeUnit.SECONDS));
 
@@ -696,9 +711,10 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldRejectStaleCancellationAfterFailureCommitsWithoutRestoringStockTwice() throws Exception {
         UUID productId = persistProduct("SKU-FAILURE-BEFORE-CANCEL", 5L);
         UUID orderId = persistOrder("SKU-FAILURE-BEFORE-CANCEL", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
-        paymentService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
         var paymentSnapshotRead = new CountDownLatch(1);
         var failureCommitted = new CountDownLatch(1);
         var paymentExecutor = Executors.newSingleThreadExecutor();
@@ -712,12 +728,12 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
                 paymentSnapshotRead.countDown();
                 awaitPaymentSignal(failureCommitted, "Committed transition must precede the stale update");
 
-                paymentService.markAsCancelled(orderId, paymentId);
+                paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
                 entityManager.flush();
             }));
             awaitPaymentSignal(paymentSnapshotRead, "Payment and order must be read before the competing transition");
 
-            paymentService.markAsFailed(orderId, paymentId, 402, "Declined");
+            paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Declined");
             failureCommitted.countDown();
             Throwable cancellationFailure = catchThrowable(() -> cancellationFuture.get(20, TimeUnit.SECONDS));
 
@@ -742,12 +758,13 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldRollBackFailureAndStockRestorationWhenCallerFails() {
         UUID productId = persistProduct("SKU-FAILURE-ROLLBACK", 5L);
         UUID orderId = persistOrder("SKU-FAILURE-ROLLBACK", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
-        paymentService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
 
         assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
-            paymentService.markAsFailed(orderId, paymentId, 402, "Declined");
+            paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Declined");
             entityManager.flush();
             entityManager.clear();
             assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.FAILED);
@@ -770,12 +787,13 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldRollBackFailureAndOrderStateWhenReservedProductNoLongerExists() {
         UUID productId = persistProduct("SKU-MISSING-ON-FAILURE", 5L);
         UUID orderId = persistOrder("SKU-MISSING-ON-FAILURE", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
-        paymentService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
         productRepository.deleteById(productId);
 
-        assertThatThrownBy(() -> paymentService.markAsFailed(orderId, paymentId, 402, "Declined"))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Declined"))
                 .isInstanceOf(ProductNotFoundException.class);
 
         var processingPayment = paymentRepository.findById(paymentId).orElseThrow();
@@ -791,11 +809,12 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     void shouldKeepProcessingPaymentAndReservedStockWhenFailureMessageCannotBePersisted() {
         UUID productId = persistProduct("SKU-INVALID-FAILURE-MESSAGE", 5L);
         UUID orderId = persistOrder("SKU-INVALID-FAILURE-MESSAGE", 2L);
-        var createdPaymentResponse = paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
+                createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
-        paymentService.startProcessing(orderId, paymentId);
+        paymentAttemptTransitionService.startProcessing(orderId, paymentId);
 
-        assertThatThrownBy(() -> paymentService.markAsFailed(orderId, paymentId, 402, "M".repeat(501)))
+        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "M".repeat(501)))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
         var processingPayment = paymentRepository.findById(paymentId).orElseThrow();
@@ -831,7 +850,7 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
                 // Ninguno continúa hasta que ambos hayan leído las existencias iniciales.
                 awaitProductReadBarrier(productReadBarrier);
 
-                paymentService.createPaymentAttempt(orderId, createPaymentRequest());
+                paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest());
             });
             return true;
         } catch (InsufficientStockException reservationException) {
