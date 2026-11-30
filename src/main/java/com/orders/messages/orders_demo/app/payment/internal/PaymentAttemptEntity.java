@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.Check;
 import org.hibernate.annotations.UpdateTimestamp;
 
 import jakarta.persistence.Column;
@@ -24,9 +25,11 @@ import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPa
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
 @Entity
+@Check(name = "ck_payment_checkout_pair", constraints = "(provider_checkout_id IS NULL AND checkout_url IS NULL) OR (provider_checkout_id IS NOT NULL AND checkout_url IS NOT NULL)")
 @Table(name = "payment_attempt", uniqueConstraints = {
         @UniqueConstraint(name = "uk_idempotency_key", columnNames = "idempotency_key"),
-        @UniqueConstraint(name = "uk_provider_provider_ref", columnNames = { "provider", "provider_ref" })
+        @UniqueConstraint(name = "uk_provider_provider_ref", columnNames = { "provider", "provider_ref" }),
+        @UniqueConstraint(name = "uk_provider_checkout_id", columnNames = { "provider", "provider_checkout_id" })
 })
 public class PaymentAttemptEntity {
 
@@ -64,8 +67,10 @@ public class PaymentAttemptEntity {
     @Enumerated(EnumType.STRING)
     private Currency currency;
 
+    @Column(name = "provider_checkout_id", length = 255)
     private String providerCheckoutId;
 
+    @Column(name = "checkout_url", length = 4096)
     private String checkoutUrl;
 
     @Version
@@ -179,6 +184,56 @@ public class PaymentAttemptEntity {
         status = PaymentStatus.CANCELLED;
     }
 
+    /**
+     * Associates a checkout with a processing attempt without replacing a previous association.
+     * Both values are validated before either field changes. Repeating the same pair has no effect.
+     *
+     * @param providerCheckoutId checkout identifier returned by the selected provider
+     * @param checkoutUrl        hosted checkout URL returned by that provider
+     * @throws InvalidPaymentStateException if the attempt is not processing or already has another checkout
+     * @throws IllegalArgumentException     if either value is blank or exceeds its column length
+     * @throws NullPointerException         if either value is null
+     */
+    public void associateCheckout(String providerCheckoutId, String checkoutUrl) {
+
+        validateCheckoutId(providerCheckoutId);
+
+        validateCheckoutUrl(checkoutUrl);
+
+        if (status != PaymentStatus.PROCESSING) {
+            throw new InvalidPaymentStateException("Only processing payments can be associated with checkout.");
+        }
+
+        if (this.providerCheckoutId != null || this.checkoutUrl != null) {
+
+            if (providerCheckoutId.equals(this.providerCheckoutId) && checkoutUrl.equals(this.checkoutUrl)) {
+                return;
+            }
+            throw new InvalidPaymentStateException("Payment already has a different checkout association.");
+        }
+
+        this.providerCheckoutId = providerCheckoutId;
+        this.checkoutUrl = checkoutUrl;
+    }
+
+    private static void validateCheckoutId(String providerCheckoutId) {
+
+        Objects.requireNonNull(providerCheckoutId, "Provider checkout ID is required.");
+
+        if (providerCheckoutId.isBlank() || providerCheckoutId.length() > 255) {
+            throw new IllegalArgumentException("Provider checkout ID must contain between 1 and 255 characters.");
+        }
+    }
+
+    private static void validateCheckoutUrl(String checkoutUrl) {
+
+        Objects.requireNonNull(checkoutUrl, "Checkout URL is required.");
+
+        if (checkoutUrl.isBlank() || checkoutUrl.length() > 4096) {
+            throw new IllegalArgumentException("Checkout URL must contain between 1 and 4096 characters.");
+        }
+    }
+
     public static final class Builder {
         private UUID id;
         private UUID orderId;
@@ -194,18 +249,14 @@ public class PaymentAttemptEntity {
         private String checkoutUrl;
 
         public Builder providerCheckoutId(String providerCheckoutId) {
-            this.providerCheckoutId = Objects.requireNonNull(providerCheckoutId);
-            if (providerCheckoutId.isBlank()) {
-                throw new IllegalArgumentException("Idempotency key cannot be blank.");
-            }
+            validateCheckoutId(providerCheckoutId);
+            this.providerCheckoutId = providerCheckoutId;
             return this;
         }
 
         public Builder checkoutUrl(String checkoutUrl) {
-            this.checkoutUrl = Objects.requireNonNull(checkoutUrl);
-            if (checkoutUrl.isBlank()) {
-                throw new IllegalArgumentException("Idempotency key cannot be blank.");
-            }
+            validateCheckoutUrl(checkoutUrl);
+            this.checkoutUrl = checkoutUrl;
             return this;
         }
 
@@ -282,6 +333,9 @@ public class PaymentAttemptEntity {
         }
 
         public PaymentAttemptEntity build() {
+            if ((providerCheckoutId == null) != (checkoutUrl == null)) {
+                throw new IllegalStateException("Provider checkout ID and checkout URL must be provided together.");
+            }
             return new PaymentAttemptEntity(this);
         }
 

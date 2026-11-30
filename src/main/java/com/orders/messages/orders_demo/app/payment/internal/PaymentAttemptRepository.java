@@ -8,6 +8,9 @@ import java.util.UUID;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.Lock;
+
+import jakarta.persistence.LockModeType;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -15,6 +18,11 @@ import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProv
 
 public interface PaymentAttemptRepository extends JpaRepository<PaymentAttemptEntity, UUID> {
     Optional<PaymentAttemptEntity> findByIdempotencyKey(String idempotencyKey);
+
+    /** Locks one attempt only for local preparation or association, never during a provider call. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select payment from PaymentAttemptEntity payment where payment.id = :paymentId")
+    Optional<PaymentAttemptEntity> findByIdForUpdate(@Param("paymentId") UUID paymentId);
 
     List<PaymentAttemptEntity> findByOrderId(UUID orderId);
 
