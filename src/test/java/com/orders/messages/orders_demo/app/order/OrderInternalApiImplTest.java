@@ -199,14 +199,20 @@ public class OrderInternalApiImplTest {
      * 
      */
 
-    @Test
-    public void getOrderDataForPayment_WhenOrderCanReceivePayment_ShouldReturnOrderData() {
-        OrderEntity order = createOrder();
+    @ParameterizedTest
+    @EnumSource(Currency.class)
+    void getOrderDataForPayment_WhenOrderCanReceivePayment_ShouldReturnOrderAmountAndCurrency(Currency currency) {
+        var order = OrderEntity.builder().id(ORDER_ID).customerId(UUID.randomUUID()).currency(currency)
+                .addItem(OrderItemEntity.builder().description("Payment item")
+                        .unitPrice(new BigDecimal("125.50")).quantity(2L).build())
+                .build();
         when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
 
         OrderData result = orderInternalApi.getOrderDataForPayment(ORDER_ID);
 
         assertEquals(ORDER_ID, result.orderId());
+        assertEquals(order.getCustomerId(), result.customerId());
+        assertEquals(currency, result.currency());
         assertEquals(order.getAmountTotal(), result.amountTotal());
     }
 

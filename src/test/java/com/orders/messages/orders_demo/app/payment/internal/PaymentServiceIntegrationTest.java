@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
@@ -65,9 +66,10 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         reservationProductIds.clear();
     }
 
-    @Test
-    void shouldCreatePaymentAttemptWithPersistedOrderAmount() {
-        UUID orderId = persistOrder();
+    @ParameterizedTest
+    @EnumSource(Currency.class)
+    void shouldCreatePaymentAttemptWithPersistedOrderAmountAndCurrency(Currency currency) {
+        UUID orderId = persistOrder(currency);
         var paymentRequest = buildCreatePaymentRequest();
 
         var result = paymentService.createPaymentAttempt(orderId, paymentRequest);
@@ -80,14 +82,16 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
         var persistedPayment = readPayment(result.id());
         assertThat(persistedPayment.getStatus()).isEqualTo(PaymentStatus.CREATED);
         assertThat(persistedPayment.getAmount()).isEqualByComparingTo("247.00");
+        assertThat(persistedPayment.getCurrency()).isEqualTo(currency);
         assertThat(persistedPayment.getOrderId()).isEqualTo(orderId);
         var persistedOrder = readOrder(orderId);
         assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
     }
 
-    @Test
-    void shouldReuseExistingPaymentForRepeatedIdempotencyKey() {
-        UUID orderId = persistOrder();
+    @ParameterizedTest
+    @EnumSource(Currency.class)
+    void shouldReuseExistingPaymentAndKeepAmountCurrencyAndStockForRepeatedIdempotencyKey(Currency currency) {
+        UUID orderId = persistOrder(currency);
         var paymentRequest = buildCreatePaymentRequest();
 
         var first = paymentService.createPaymentAttempt(orderId, paymentRequest);
@@ -96,6 +100,11 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
 
         assertThat(repeated.id()).isEqualTo(first.id());
         assertThat(paymentRepository.findByOrderId(orderId)).hasSize(1);
+        var persistedPaymentAttempt = readPayment(first.id());
+        assertThat(persistedPaymentAttempt.getCurrency()).isEqualTo(currency);
+        assertThat(persistedPaymentAttempt.getAmount()).isEqualByComparingTo("247.00");
+        assertThat(repeated.amount()).isEqualByComparingTo(first.amount());
+        assertThat(productRepository.findBySku("SKU-123").orElseThrow().getQuantity()).isEqualTo(98L);
     }
 
     @Test
@@ -549,11 +558,15 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
     }
 
     private UUID persistOrder() {
+        return persistOrder(Currency.MXN);
+    }
+
+    private UUID persistOrder(Currency currency) {
         return transactionTemplate.execute(status -> {
             productRepository.findBySku("SKU-123").orElseGet(() -> {
                 ProductEntity persistedProduct = productRepository.saveAndFlush(ProductEntity.builder()
                         .sku("SKU-123").name("Payment product").description("Payment fixture")
-                        .price(new BigDecimal("123.50")).quantity(100L).build());
+                        .price(new BigDecimal("123.50")).currency(currency).quantity(100L).build());
                 reservationProductIds.add(persistedProduct.getId());
                 return persistedProduct;
             });
@@ -565,6 +578,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
 
             UUID orderId = orderRepository.saveAndFlush(OrderEntity.builder()
                     .customerId(customerId)
+                    .currency(currency)
                     .addItem(OrderItemEntity.builder()
                             .sku("SKU-123")
                             .description("Test item")

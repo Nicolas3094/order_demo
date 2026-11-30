@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.InjectMocks;
@@ -31,6 +32,7 @@ import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.customer.api.CustomerInternalApi;
 import com.orders.messages.orders_demo.app.customer.api.CustomerResponse;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerStatus;
@@ -80,13 +82,14 @@ class PaymentAttemptCreationServiceTest {
         lenient().when(transactionTemplate.execute(any())).thenAnswer(this::executePaymentTransaction);
     }
 
-    @Test
-    public void createPaymentAttempt_WhenOrderExistsAndIdempotencyIsUnique_ShouldSavePayment() {
+    @ParameterizedTest
+    @EnumSource(Currency.class)
+    void createPaymentAttempt_WhenOrderExistsAndIdempotencyIsUnique_ShouldSaveOrderAmountAndCurrency(Currency currency) {
         mockCustomer(CustomerStatus.ACTIVE);
         CreatePaymentAttemptRequest paymentRequest = new CreatePaymentAttemptRequest(
                 PaymentProvider.NONE, DEFAULT_IDEMPOTENCY_KEY);
         when(orderInternalApi.getOrderDataForPayment(orderId))
-                .thenReturn(new OrderData(orderId, customerId, DEFAULT_AMOUNT_TOTAL));
+                .thenReturn(new OrderData(orderId, customerId, currency, DEFAULT_AMOUNT_TOTAL));
         var orderItemResponse = createOrderItemResponse("SKU-RESERVE", 2L);
         when(orderInternalApi.getAllOrderItemsFromOrder(orderId)).thenReturn(List.of(orderItemResponse));
         mockPaymentRepositorySave();
@@ -98,6 +101,8 @@ class PaymentAttemptCreationServiceTest {
         verify(productInternalApi).decreaseProductStock("SKU-RESERVE", 2L);
         assertEquals(paymentCaptor.getValue().getId(), result.id());
         assertEquals(orderId, result.orderId());
+        assertEquals(currency, paymentCaptor.getValue().getCurrency());
+        assertEquals(DEFAULT_AMOUNT_TOTAL, paymentCaptor.getValue().getAmount());
         assertEquals(DEFAULT_IDEMPOTENCY_KEY, result.idempotencyKey());
         assertEquals(PaymentStatus.CREATED, result.status());
         assertEquals(PaymentProvider.NONE, result.provider());
@@ -121,14 +126,18 @@ class PaymentAttemptCreationServiceTest {
     public void createPaymentAttempt_WhenIdempotencyKeyExistsForSameOrder_ShouldReturnExistingPayment() {
         CreatePaymentAttemptRequest paymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.NONE,
                 DEFAULT_IDEMPOTENCY_KEY);
-        PaymentAttemptEntity expectedPayment = createPaymentAttemptWithStatusAndOrder(orderId,
-                PaymentStatus.PROCESSING);
+        var expectedPayment = PaymentAttemptEntity.builder()
+                .id(UUID.randomUUID()).orderId(orderId).currency(Currency.EUR)
+                .amount(DEFAULT_AMOUNT_TOTAL).idempotencyKey(DEFAULT_IDEMPOTENCY_KEY)
+                .status(PaymentStatus.PROCESSING).build();
         when(paymentAttemptRepository.findByIdempotencyKey(DEFAULT_IDEMPOTENCY_KEY))
                 .thenReturn(Optional.of(expectedPayment));
 
         PaymentAttemptResponse result = paymentAttemptCreationService.createPaymentAttempt(orderId, paymentRequest);
 
         assertEquals(expectedPayment.getId(), result.id());
+        assertEquals(DEFAULT_AMOUNT_TOTAL, result.amount());
+        assertEquals(Currency.EUR, expectedPayment.getCurrency());
         verify(paymentAttemptRepository).findByIdempotencyKey(DEFAULT_IDEMPOTENCY_KEY);
         verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));
         verifyNoInteractions(orderInternalApi, productInternalApi);
@@ -159,7 +168,7 @@ class PaymentAttemptCreationServiceTest {
         mockCustomer(CustomerStatus.ACTIVE);
         var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, DEFAULT_IDEMPOTENCY_KEY);
         when(orderInternalApi.getOrderDataForPayment(orderId))
-                .thenReturn(new OrderData(orderId, customerId, BigDecimal.ZERO));
+                .thenReturn(new OrderData(orderId, customerId, Currency.MXN, BigDecimal.ZERO));
         doThrow(new InvalidOrderStateException("Order must contain items and have a positive total to start payment."))
                 .when(orderInternalApi).markAsPaymentInProgress(orderId);
 
@@ -174,7 +183,7 @@ class PaymentAttemptCreationServiceTest {
     void createPaymentAttempt_WhenCustomerIsBlocked_ShouldRejectWithoutSavingOrLockingOrder() {
         mockCustomer(CustomerStatus.BLOCKED);
         when(orderInternalApi.getOrderDataForPayment(orderId))
-                .thenReturn(new OrderData(orderId, customerId, DEFAULT_AMOUNT_TOTAL));
+                .thenReturn(new OrderData(orderId, customerId, Currency.MXN, DEFAULT_AMOUNT_TOTAL));
         var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, DEFAULT_IDEMPOTENCY_KEY);
 
         var result = assertThrows(InvalidPaymentStateException.class,
@@ -203,7 +212,7 @@ class PaymentAttemptCreationServiceTest {
         mockCustomer(CustomerStatus.ACTIVE);
         var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, DEFAULT_IDEMPOTENCY_KEY);
         when(orderInternalApi.getOrderDataForPayment(orderId))
-                .thenReturn(new OrderData(orderId, customerId, DEFAULT_AMOUNT_TOTAL));
+                .thenReturn(new OrderData(orderId, customerId, Currency.MXN, DEFAULT_AMOUNT_TOTAL));
         when(orderInternalApi.getAllOrderItemsFromOrder(orderId)).thenReturn(List.of(
                 createOrderItemResponse("SKU-FIRST", 2L), createOrderItemResponse("SKU-SECOND", 3L)));
         mockPaymentRepositorySave();
@@ -224,7 +233,7 @@ class PaymentAttemptCreationServiceTest {
         mockCustomer(CustomerStatus.ACTIVE);
         var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, DEFAULT_IDEMPOTENCY_KEY);
         when(orderInternalApi.getOrderDataForPayment(orderId))
-                .thenReturn(new OrderData(orderId, customerId, DEFAULT_AMOUNT_TOTAL));
+                .thenReturn(new OrderData(orderId, customerId, Currency.MXN, DEFAULT_AMOUNT_TOTAL));
         when(orderInternalApi.getAllOrderItemsFromOrder(orderId)).thenReturn(List.of(
                 createOrderItemResponse("SKU-FIRST", 2L), createOrderItemResponse("SKU-SECOND", 3L)));
         doNothing().when(productInternalApi).decreaseProductStock("SKU-FIRST", 2L);

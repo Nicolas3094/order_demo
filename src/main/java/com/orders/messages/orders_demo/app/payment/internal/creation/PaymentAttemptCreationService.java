@@ -2,7 +2,6 @@ package com.orders.messages.orders_demo.app.payment.internal.creation;
 
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.BiConsumer;
 
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -39,8 +38,10 @@ public class PaymentAttemptCreationService {
     private final TransactionTemplate transactionTemplate;
 
     public PaymentAttemptCreationService(PaymentAttemptRepository paymentAttemptRepository,
-            OrderInternalApi orderInternalApi, CustomerInternalApi customerInternalApi,
-            ProductInternalApi productInternalApi, TransactionTemplate transactionTemplate) {
+            OrderInternalApi orderInternalApi,
+            CustomerInternalApi customerInternalApi,
+            ProductInternalApi productInternalApi,
+            TransactionTemplate transactionTemplate) {
         this.paymentAttemptRepository = paymentAttemptRepository;
         this.orderInternalApi = orderInternalApi;
         this.customerInternalApi = customerInternalApi;
@@ -129,6 +130,7 @@ public class PaymentAttemptCreationService {
         return PaymentAttemptMapper.toResponse(paymentAttemptRepository
                 .save(PaymentAttemptMapper.toEntity(
                         paymentRequest,
+                        orderData.currency(),
                         orderData.amountTotal(),
                         orderId)));
     }
@@ -211,21 +213,8 @@ public class PaymentAttemptCreationService {
      * @throws InsufficientStockException if an item has insufficient available stock
      */
     private void decreaseStock(UUID orderId) {
-        balanceStock(orderId, productInternalApi::decreaseProductStock);
-    }
-
-    /**
-     * Applies the supplied stock operation to every order item using its SKU and quantity.
-     * Does not create a transaction or catch failures; an exception stops iteration and
-     * propagates to the caller responsible for rolling back earlier item changes.
-     *
-     * @param orderId order whose items supply SKU and quantity
-     * @param action  operation receiving an item's SKU and quantity
-     */
-    private void balanceStock(UUID orderId, BiConsumer<String, Long> action) {
         for (var orderItem : orderInternalApi.getAllOrderItemsFromOrder(orderId)) {
-            action.accept(orderItem.sku(), orderItem.quantity());
+            productInternalApi.decreaseProductStock(orderItem.sku(), orderItem.quantity());
         }
     }
-
 }

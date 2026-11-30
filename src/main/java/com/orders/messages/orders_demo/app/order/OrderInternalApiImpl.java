@@ -86,6 +86,7 @@ public class OrderInternalApiImpl implements OrderInternalApi {
         return new OrderData(
                 order.getId(),
                 order.getCustomerId(),
+                order.getCurrency(),
                 order.getAmountTotal());
     }
 

@@ -174,13 +174,15 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
         assertThat(readOrder(id).getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
     }
 
-    @Test
-    public void shouldReturnPaymentDataForPendingOrder() {
-        UUID id = persistOrder(OrderStatus.PENDING_PAYMENT);
+    @ParameterizedTest
+    @EnumSource(Currency.class)
+    void shouldReturnPersistedOrderAmountAndCurrencyForPayment(Currency currency) {
+        UUID id = persistOrder(OrderStatus.PENDING_PAYMENT, currency);
 
         var data = orderInternalApi.getOrderDataForPayment(id);
 
         assertThat(data.orderId()).isEqualTo(id);
+        assertThat(data.currency()).isEqualTo(currency);
         assertThat(data.amountTotal()).isEqualByComparingTo("1250.50");
         assertThat(readOrder(id).getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
     }
@@ -315,6 +317,10 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
     }
 
     private UUID persistOrder(OrderStatus state) {
+        return persistOrder(state, Currency.MXN);
+    }
+
+    private UUID persistOrder(OrderStatus state, Currency currency) {
         return transactionTemplate.execute(status -> {
 
             CustomerEntity customer = customerRepository.saveAndFlush(
@@ -324,7 +330,7 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
 
             OrderEntity order = OrderEntity.builder()
                     .customerId(customer.getId())
-                    .currency(Currency.MXN)
+                    .currency(currency)
                     .status(state)
                     .addItem(OrderItemEntity.builder()
                             .description("order item 1")
