@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.payment.internal;
+package com.orders.messages.orders_demo.app.payment.internal.transition;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -44,10 +44,12 @@ import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.order.api.OrderItemResponse;
 import com.orders.messages.orders_demo.app.order.api.OrderResponse;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
-import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.api.ProductInternalApi;
 
 import jakarta.persistence.OptimisticLockException;

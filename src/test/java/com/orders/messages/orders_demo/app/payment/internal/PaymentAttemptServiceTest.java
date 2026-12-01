@@ -22,11 +22,9 @@ import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptReque
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.internal.checkout.PaymentCheckoutService;
-import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
-import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.stripe.exception.StripeException;
 
 @ExtendWith(MockitoExtension.class)

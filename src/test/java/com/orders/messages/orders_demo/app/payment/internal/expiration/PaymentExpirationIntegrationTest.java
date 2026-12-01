@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.payment.internal;
+package com.orders.messages.orders_demo.app.payment.internal.expiration;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -38,9 +38,10 @@ import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
-import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptExpirationService;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;

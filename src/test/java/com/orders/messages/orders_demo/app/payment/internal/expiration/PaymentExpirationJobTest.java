@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.payment.internal;
+package com.orders.messages.orders_demo.app.payment.internal.expiration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -22,8 +22,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 
-import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentAttemptExpirationService;
-import com.orders.messages.orders_demo.app.payment.internal.expiration.PaymentExpirationJob;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.annotation.Scheduled;

@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.payment.internal;
+package com.orders.messages.orders_demo.app.payment.internal.checkout;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -11,6 +11,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
@@ -42,8 +44,10 @@ class PaymentCheckoutAssociationEntityTest {
     }
 
     @ParameterizedTest
-    @CsvSource({ "cs_test_other, https://checkout.stripe.test/local", "cs_test_local, https://checkout.stripe.test/other" })
-    void associateCheckout_WhenExistingAssociationDiffers_ShouldRejectWithoutReplacingIt(String checkoutId, String checkoutUrl) {
+    @CsvSource({ "cs_test_other, https://checkout.stripe.test/local",
+            "cs_test_local, https://checkout.stripe.test/other" })
+    void associateCheckout_WhenExistingAssociationDiffers_ShouldRejectWithoutReplacingIt(String checkoutId,
+            String checkoutUrl) {
         var paymentAttempt = createProcessingPayment();
         paymentAttempt.associateCheckout(CHECKOUT_ID, CHECKOUT_URL);
 
@@ -71,7 +75,8 @@ class PaymentCheckoutAssociationEntityTest {
     void associateCheckout_WhenIdIsInvalid_ShouldRejectBeforeAssigningAnything(String checkoutId) {
         var paymentAttempt = createProcessingPayment();
 
-        assertThatThrownBy(() -> paymentAttempt.associateCheckout(checkoutId, CHECKOUT_URL)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> paymentAttempt.associateCheckout(checkoutId, CHECKOUT_URL))
+                .isInstanceOf(IllegalArgumentException.class);
 
         assertThat(paymentAttempt.getProviderCheckoutId()).isNull();
         assertThat(paymentAttempt.getCheckoutUrl()).isNull();
@@ -82,7 +87,8 @@ class PaymentCheckoutAssociationEntityTest {
     void associateCheckout_WhenUrlIsInvalid_ShouldNotAssignTheValidId(String checkoutUrl) {
         var paymentAttempt = createProcessingPayment();
 
-        assertThatThrownBy(() -> paymentAttempt.associateCheckout(CHECKOUT_ID, checkoutUrl)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> paymentAttempt.associateCheckout(CHECKOUT_ID, checkoutUrl))
+                .isInstanceOf(IllegalArgumentException.class);
 
         assertThat(paymentAttempt.getProviderCheckoutId()).isNull();
         assertThat(paymentAttempt.getCheckoutUrl()).isNull();
@@ -90,13 +96,15 @@ class PaymentCheckoutAssociationEntityTest {
 
     @Test
     void builder_WhenOnlyCheckoutIdIsProvided_ShouldRejectIncompleteAssociation() {
-        assertThatThrownBy(() -> PaymentAttemptEntity.builder().orderId(UUID.randomUUID()).providerCheckoutId(CHECKOUT_ID).build())
+        assertThatThrownBy(
+                () -> PaymentAttemptEntity.builder().orderId(UUID.randomUUID()).providerCheckoutId(CHECKOUT_ID).build())
                 .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
     void builder_WhenOnlyCheckoutUrlIsProvided_ShouldRejectIncompleteAssociation() {
-        assertThatThrownBy(() -> PaymentAttemptEntity.builder().orderId(UUID.randomUUID()).checkoutUrl(CHECKOUT_URL).build())
+        assertThatThrownBy(
+                () -> PaymentAttemptEntity.builder().orderId(UUID.randomUUID()).checkoutUrl(CHECKOUT_URL).build())
                 .isInstanceOf(IllegalStateException.class);
     }
 

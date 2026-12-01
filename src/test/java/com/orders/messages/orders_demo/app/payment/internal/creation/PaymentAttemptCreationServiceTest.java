@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.payment.internal;
+package com.orders.messages.orders_demo.app.payment.internal.creation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -44,7 +44,9 @@ import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrde
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
-import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.product.api.ProductInternalApi;
@@ -84,7 +86,8 @@ class PaymentAttemptCreationServiceTest {
 
     @ParameterizedTest
     @EnumSource(Currency.class)
-    void createPaymentAttempt_WhenOrderExistsAndIdempotencyIsUnique_ShouldSaveOrderAmountAndCurrency(Currency currency) {
+    void createPaymentAttempt_WhenOrderExistsAndIdempotencyIsUnique_ShouldSaveOrderAmountAndCurrency(
+            Currency currency) {
         mockCustomer(CustomerStatus.ACTIVE);
         CreatePaymentAttemptRequest paymentRequest = new CreatePaymentAttemptRequest(
                 PaymentProvider.NONE, DEFAULT_IDEMPOTENCY_KEY);
