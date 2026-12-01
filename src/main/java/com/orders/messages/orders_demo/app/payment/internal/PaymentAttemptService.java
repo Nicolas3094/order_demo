@@ -13,6 +13,7 @@ import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.internal.checkout.PaymentCheckoutService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 import com.stripe.exception.StripeException;
 
 /**
@@ -49,23 +50,24 @@ public class PaymentAttemptService {
      * The coordinator prepares the local payment, requests a Stripe session when needed,
      * and stores the association before returning. This method adds no transaction boundary.
      *
-     * <p>A provider error does not prove that no remote session was created. The current
+     * <p>
+     * A provider error does not prove that no remote session was created. The current
      * implementation translates Stripe failures into {@link InvalidPaymentStateException}
-     * without cancelling the local attempt or restoring stock.</p>
+     * without cancelling the local attempt or restoring stock.
+     * </p>
      *
      * @param orderId        order to pay; the caller must verify ownership and email verification
      * @param paymentRequest provider and idempotency key used to create or reuse the attempt
      * @return the persisted checkout identifier and URL for the payment attempt
-     * @throws InvalidPaymentStateException if the provider or payment state is incompatible,
-     *                                      or Stripe reports an error
-     * @throws IllegalStateException if checkout runs inside an existing database transaction
+     * @throws PaymentProviderException if the provider or payment state is incompatible, or Stripe reports an error
+     * @throws IllegalStateException    if checkout runs inside an existing database transaction
      * @see PaymentCheckoutService#createCheckout(UUID, CreatePaymentAttemptRequest)
      */
     public PaymentCheckoutResponse initializeCheckout(UUID orderId, CreatePaymentAttemptRequest paymentRequest) {
         try {
             return paymentCheckoutService.createCheckout(orderId, paymentRequest);
         } catch (StripeException e) {
-            throw new InvalidPaymentStateException("Uncertain stripe exception.");
+            throw new PaymentProviderException();
         }
     }
 

@@ -31,6 +31,7 @@ import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderItemNo
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 import com.orders.messages.orders_demo.app.product.internal.exceptions.InvalidProductException;
 import com.orders.messages.orders_demo.app.product.internal.exceptions.ProductNotFoundException;
 
@@ -45,6 +46,12 @@ import jakarta.servlet.http.HttpServletRequest;
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(PaymentProviderException.class)
+    public ResponseEntity<ErrorResponse> handlePaymentProviderException(
+            PaymentProviderException exception, HttpServletRequest request) {
+        return handleBadGatewayException(exception, request);
+    }
 
     @ExceptionHandler(AuthRateLimitExceededException.class)
     public ResponseEntity<ErrorResponse> handleAuthRateLimitExceeded(
@@ -275,6 +282,29 @@ public class GlobalExceptionHandler {
                 Instant.now(), HttpStatus.CONFLICT.value(), HttpStatus.CONFLICT.getReasonPhrase(),
                 "Resource was modified by another transaction. Please retry.", request.getRequestURI());
         return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
+    }
+
+    /**
+     * Handles unexpected exceptions not explicitly mapped by the application.
+     *
+     * @param e       the unexpected exception.
+     * @param request the current HTTP request.
+     * @return a {@code 502 Bad Gateway} response containing the
+     *         standardized error payload.
+     */
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ErrorResponse> handleBadGatewayException(
+            Exception e, HttpServletRequest request) {
+
+        ErrorResponse response = new ErrorResponse(
+                Instant.now(),
+                HttpStatus.BAD_GATEWAY.value(),
+                HttpStatus.BAD_GATEWAY.getReasonPhrase(),
+                "Bad gateway.",
+                request.getRequestURI());
+
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .body(response);
     }
 
     /**

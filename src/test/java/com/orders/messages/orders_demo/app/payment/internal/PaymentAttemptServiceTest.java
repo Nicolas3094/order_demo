@@ -1,5 +1,6 @@
 package com.orders.messages.orders_demo.app.payment.internal;
 
+import static org.assertj.core.api.Assertions.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
@@ -17,10 +18,16 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
+import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
+import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
+import com.orders.messages.orders_demo.app.payment.internal.checkout.PaymentCheckoutService;
 import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
+import com.stripe.exception.StripeException;
 
 @ExtendWith(MockitoExtension.class)
 public class PaymentAttemptServiceTest {
@@ -31,10 +38,7 @@ public class PaymentAttemptServiceTest {
     private OrderInternalApi orderInternalApi;
 
     @Mock
-    private PaymentAttemptCreationService paymentAttemptCreationService;
-
-    @Mock
-    private PaymentAttemptTransitionService paymentAttemptTransitionService;
+    private PaymentCheckoutService paymentCheckoutService;
 
     @InjectMocks
     private PaymentAttemptService paymentAttemptService;
@@ -120,6 +124,40 @@ public class PaymentAttemptServiceTest {
 
         assertEquals("Payment attempt not found.", result.getMessage());
         verify(paymentAttemptRepository).findById(paymentId);
+    }
+
+    /*
+     *
+     * initializeCheckout
+     *
+     */
+
+    @Test
+    public void initializeCheckout_WhenCheckoutRunsOk_ShouldReturnResponse() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, "idempotency_key");
+        var expectedResponse = new PaymentCheckoutResponse(paymentId, PaymentProvider.STRIPE, "checkout_id",
+                "checkout_url");
+        when(paymentCheckoutService.createCheckout(orderId, createPaymentRequest)).thenReturn(expectedResponse);
+
+        var result = paymentAttemptService.initializeCheckout(orderId, createPaymentRequest);
+
+        assertThat(result.checkoutUrl()).isEqualTo("checkout_url");
+        assertThat(result.providerCheckoutId()).isEqualTo("checkout_id");
+        assertThat(result.paymentAttemptId()).isEqualTo(paymentId);
+        assertThat(result.provider()).isEqualTo(PaymentProvider.STRIPE);
+    }
+
+    @Test
+    public void initializeCheckout_WhenStripeExceptionOccurs_ShouldThrowPaymentProviderException() throws Exception {
+        var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, "idempotency_key");
+        when(paymentCheckoutService.createCheckout(orderId, createPaymentRequest))
+                .thenThrow(new StripeException("message", "requested_id", "code", 500) {
+                });
+
+        assertThatThrownBy(() -> paymentAttemptService.initializeCheckout(orderId, createPaymentRequest))
+                .isInstanceOf(PaymentProviderException.class)
+                .hasMessage("Payment checkout could not be initialized. Retry with the same idempotency key.");
     }
 
     private static PaymentAttemptEntity createPaymentAttemptWithStatusAndOrder(UUID orderId,
