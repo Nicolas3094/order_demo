@@ -68,6 +68,8 @@ import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutResponse;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
@@ -103,6 +105,8 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
     private TransactionTemplate transactionTemplate;
     @MockitoBean
     private Clock clock;
+    @MockitoBean
+    private StripeCheckoutService stripeCheckoutService;
 
     private final List<UUID> accountIds = new ArrayList<>();
     private final List<UUID> customerIds = new ArrayList<>();
@@ -212,28 +216,38 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
         assertVerificationTokenDeleted(verificationEmail.rawToken());
     }
 
+    private ResultActions performPaymentAttempt(UUID orderId, String accessToken,
+            CreatePaymentAttemptRequest createPaymentAttemptRequest) throws Exception {
+        return mockMvc.perform(
+                post("/api/v1/orders/{orderId}/payments", orderId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createPaymentAttemptRequest)));
+    }
+
     @Test
     void shouldRejectPaymentForUnverifiedAccountThenAllowItAfterConfirmationWithoutNewLogin() throws Exception {
+        when(clock.instant()).thenReturn(Instant.now());
+        when(stripeCheckoutService.createCheckoutSession(any()))
+                .thenReturn(new StripeCheckoutResponse(
+                        "cs_test_verification",
+                        "https://checkout.stripe.test/payment"));
+
         var account = registerAccount();
         var verificationEmail = awaitEmail();
         var loginResponse = authService.login(new LoginRequest(account.getEmail(), PASSWORD));
         UUID orderId = persistOrderWithProduct(account.getCustomerId());
         UUID productId = productIds.getFirst();
-        var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE,
-                UUID.randomUUID().toString());
-
-        mockMvc.perform(post("/api/v1/orders/{orderId}/payments", orderId)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken())
-                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(createPaymentRequest)))
+        var createPaymentRequest = new CreatePaymentAttemptRequest(
+                PaymentProvider.STRIPE, UUID.randomUUID().toString());
+        performPaymentAttempt(orderId, loginResponse.accessToken(), createPaymentRequest)
                 .andExpect(status().isForbidden());
         assertThat(paymentAttemptRepository.findByOrderId(orderId)).isEmpty();
         assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(5L);
         performVerification(verificationEmail.rawToken()).andExpect(status().isNoContent());
-
-        mockMvc.perform(post("/api/v1/orders/{orderId}/payments", orderId)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + loginResponse.accessToken())
-                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(createPaymentRequest)))
+        performPaymentAttempt(orderId, loginResponse.accessToken(), createPaymentRequest)
                 .andExpect(status().isCreated());
+
         assertThat(paymentAttemptRepository.findByOrderId(orderId)).hasSize(1);
         assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(3L);
     }
