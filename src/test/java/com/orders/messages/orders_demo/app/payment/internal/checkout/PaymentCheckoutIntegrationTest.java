@@ -52,7 +52,9 @@ import com.stripe.exception.StripeException;
 
 @Timeout(40)
 class PaymentCheckoutIntegrationTest extends PostgresContainer {
+
     private static final String CHECKOUT_URL = "https://checkout.stripe.test/local";
+
     @Autowired
     private PaymentCheckoutService paymentCheckoutService;
     @Autowired
@@ -151,11 +153,11 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldReuseStoredCheckoutWithoutAnotherProviderRequestOrStockReservation() throws Exception {
-        var firstCheckout = paymentCheckoutService.createCheckout(orderId, createPaymentRequest);
-        Long paymentVersion = paymentRepository.findById(firstCheckout.paymentAttemptId()).orElseThrow().getVersion();
         when(stripeCheckoutService.createCheckoutSession(any()))
                 .thenReturn(new StripeCheckoutResponse(checkoutId, CHECKOUT_URL));
 
+        var firstCheckout = paymentCheckoutService.createCheckout(orderId, createPaymentRequest);
+        Long paymentVersion = paymentRepository.findById(firstCheckout.paymentAttemptId()).orElseThrow().getVersion();
         var repeatedCheckout = paymentCheckoutService.createCheckout(orderId, createPaymentRequest);
 
         assertThat(repeatedCheckout).isEqualTo(firstCheckout);
