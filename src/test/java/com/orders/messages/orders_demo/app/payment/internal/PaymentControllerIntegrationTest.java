@@ -7,6 +7,8 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -24,6 +26,7 @@ import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -34,6 +37,7 @@ import com.orders.messages.orders_demo.app.auth.api.AuthenticatedUser;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
 import com.orders.messages.orders_demo.app.auth.internal.UserRole;
+import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
@@ -41,6 +45,9 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.internal.*;
 import com.orders.messages.orders_demo.app.payment.api.*;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutRequest;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutResponse;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
 
 @AutoConfigureMockMvc
 @Import(AdminHttpTestConfiguration.class)
@@ -59,6 +66,11 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
     private CustomerRepository customerRepository;
     @Autowired
     private UserAccountRepository userAccountRepository;
+    @Autowired
+    private ProductRepository productRepository;
+
+    @MockitoBean
+    private StripeCheckoutService stripeCheckoutService;
 
     private final List<UUID> paymentIds = new ArrayList<>();
     private final List<UUID> orderIds = new ArrayList<>();
@@ -66,12 +78,12 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
     private final List<UUID> reservationProductIds = new ArrayList<>();
     private final List<UUID> accountIds = new ArrayList<>();
 
-    @Autowired
-    private ProductRepository productRepository;
     private static final String BASE_PATH = "/api/v1/orders/{orderId}/payments";
     private static final String SKU = "product-sku";
     private static final String PASSWORD = "strong-password";
     private static final BigDecimal UNIT_PRICE = new BigDecimal("123.00");
+    private static final String CHECKOUT_URL = "https://checkout.stripe.test/payment";
+    private static final String SESSION_ID = "cs_test_checkout";
 
     private String email;
 
@@ -108,16 +120,20 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
         UUID orderId = persistOrder(account.getCustomerId());
         persistOrderItem(orderId, 2L);
         String key = UUID.randomUUID().toString();
+        when(stripeCheckoutService.createCheckoutSession(
+                new StripeCheckoutRequest(any(), new BigDecimal("246.00"), Currency.MXN)))
+                .thenReturn(new StripeCheckoutResponse(SESSION_ID, CHECKOUT_URL));
 
         UUID paymentId = createPaymentThroughHttp(orderId, account, key);
 
         transactionTemplate.executeWithoutResult(status -> {
             PaymentAttemptEntity payment = paymentRepository.findById(paymentId).orElseThrow();
+
             assertThat(payment.getOrderId()).isEqualTo(orderId);
             assertThat(payment.getAmount()).isEqualByComparingTo("246.00");
             assertThat(payment.getProvider()).isEqualTo(PaymentProvider.STRIPE);
             assertThat(payment.getIdempotencyKey()).isEqualTo(key);
-            assertThat(payment.getStatus()).isEqualTo(PaymentStatus.CREATED);
+            assertThat(payment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
         });
     }
 
@@ -127,6 +143,9 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
         UUID orderId = persistOrder(account.getCustomerId());
         persistOrderItem(orderId, 2L);
         String key = UUID.randomUUID().toString();
+        when(stripeCheckoutService.createCheckoutSession(
+                new StripeCheckoutRequest(any(), new BigDecimal("246.00"), Currency.MXN)))
+                .thenReturn(new StripeCheckoutResponse(SESSION_ID, CHECKOUT_URL));
 
         UUID firstId = createPaymentThroughHttp(orderId, account, key);
         UUID repeatedId = createPaymentThroughHttp(orderId, account, key);
@@ -164,28 +183,6 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
                 .andExpect(jsonPath("$.provider").value("STRIPE"))
                 .andExpect(jsonPath("$.amount").value(247.00))
                 .andExpect(jsonPath("$.status").value("CREATED"));
-    }
-
-    @Test
-    void shouldStartProcessingThroughHttpAndReturn200WithPersistedStatus() throws Exception {
-        var account = persistAccount();
-        UUID orderId = persistOrder(account.getCustomerId());
-        markPaymentInProgress(orderId);
-        UUID paymentId = persistPayment(orderId, PaymentStatus.CREATED);
-
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/processing", orderId, paymentId))
-                .andExpect(status().isOk())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.id").value(paymentId.toString()))
-                .andExpect(jsonPath("$.status").value("PROCESSING"));
-
-        transactionTemplate.executeWithoutResult(status -> {
-            var payment = paymentRepository.findById(paymentId).orElseThrow();
-
-            assertThat(payment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
-                    .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
-        });
     }
 
     @Test
@@ -291,22 +288,6 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    void shouldReturn409WithErrorJsonForInvalidPaymentTransition() throws Exception {
-        var account = persistAccount();
-        UUID orderId = persistOrder(account.getCustomerId());
-        markPaymentInProgress(orderId);
-        UUID paymentId = persistPayment(orderId, PaymentStatus.CANCELLED);
-
-        performProcessingPayment(orderId, paymentId)
-                .andExpect(status().isConflict())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.status").value(409))
-                .andExpect(jsonPath("$.message").value("Only created payments can start processing."));
-
-        assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.CANCELLED);
-    }
-
-    @Test
     void shouldRejectNewPaymentForBlockedCustomerWith409WithoutChangingOrder() throws Exception {
         var account = persistAccount();
         UUID orderId = persistOrder(account.getCustomerId());
@@ -325,30 +306,14 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    void shouldRejectProcessingWhenCustomerWasBlockedAfterPaymentCreation() throws Exception {
-        var account = persistAccount();
-        UUID orderId = persistOrder(account.getCustomerId());
-        persistOrderItem(orderId, 2L);
-
-        UUID paymentId = createPaymentThroughHttp(orderId, account, UUID.randomUUID().toString());
-        blockCustomerForOrder(orderId);
-        Long version = orderRepository.findById(orderId).orElseThrow().getVersion();
-        performProcessingPayment(orderId, paymentId)
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value("Blocked customers cannot start payments."));
-
-        assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.CREATED);
-        var order = orderRepository.findById(orderId).orElseThrow();
-        assertThat(order.getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
-        assertThat(order.getVersion()).isEqualTo(version);
-    }
-
-    @Test
     void shouldReuseExistingPaymentEvenIfCustomerWasBlockedAfterCreation() throws Exception {
         var account = persistAccount();
         UUID orderId = persistOrder(account.getCustomerId());
         persistOrderItem(orderId, 2L);
         String key = UUID.randomUUID().toString();
+        when(stripeCheckoutService.createCheckoutSession(
+                new StripeCheckoutRequest(any(), new BigDecimal("246.00"), Currency.MXN)))
+                .thenReturn(new StripeCheckoutResponse(SESSION_ID, CHECKOUT_URL));
 
         UUID paymentId = createPaymentThroughHttp(orderId, account, key);
         blockCustomerForOrder(orderId);
@@ -365,9 +330,11 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
         var account = persistAccount();
         UUID orderId = persistOrder(account.getCustomerId());
         persistOrderItem(orderId, 2L);
+        when(stripeCheckoutService.createCheckoutSession(
+                new StripeCheckoutRequest(any(), new BigDecimal("246.00"), Currency.MXN)))
+                .thenReturn(new StripeCheckoutResponse(SESSION_ID, CHECKOUT_URL));
 
         UUID paymentId = createPaymentThroughHttp(orderId, account, UUID.randomUUID().toString());
-        performProcessingPayment(orderId, paymentId).andExpect(status().isOk());
         blockCustomerForOrder(orderId);
         performSucceedPayment(orderId, paymentId, new PaymentSucceededRequest("blocked-customer-ref"))
                 .andExpect(status().isOk())
@@ -382,9 +349,11 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
         var account = persistAccount();
         UUID orderId = persistOrder(account.getCustomerId());
         persistOrderItem(orderId, 2L);
+        when(stripeCheckoutService.createCheckoutSession(
+                new StripeCheckoutRequest(any(), new BigDecimal("246.00"), Currency.MXN)))
+                .thenReturn(new StripeCheckoutResponse(SESSION_ID, CHECKOUT_URL));
 
         UUID paymentId = createPaymentThroughHttp(orderId, account, UUID.randomUUID().toString());
-        performProcessingPayment(orderId, paymentId).andExpect(status().isOk());
         blockCustomerForOrder(orderId);
         performFailedPayment(orderId, paymentId, new PaymentFailedRequest(402, "Declined"))
                 .andExpect(status().isOk())
@@ -399,9 +368,11 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
         var account = persistAccount();
         UUID orderId = persistOrder(account.getCustomerId());
         persistOrderItem(orderId, 2L);
+        when(stripeCheckoutService.createCheckoutSession(
+                new StripeCheckoutRequest(any(), new BigDecimal("246.00"), Currency.MXN)))
+                .thenReturn(new StripeCheckoutResponse(SESSION_ID, CHECKOUT_URL));
 
         UUID paymentId = createPaymentThroughHttp(orderId, account, UUID.randomUUID().toString());
-        performProcessingPayment(orderId, paymentId).andExpect(status().isOk());
         blockCustomerForOrder(orderId);
         performCancelPayment(orderId, paymentId)
                 .andExpect(status().isOk())
@@ -571,10 +542,6 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
         return mockMvc.perform(get(BASE_PATH + "/{paymentId}", orderId, UUID.randomUUID()));
     }
 
-    private ResultActions performProcessingPayment(UUID orderId, UUID paymentId) throws Exception {
-        return mockMvc.perform(patch(BASE_PATH + "/{paymentId}/processing", orderId, paymentId));
-    }
-
     private ResultActions performFailedPayment(UUID orderId, UUID paymentId, PaymentFailedRequest request)
             throws Exception {
         return mockMvc.perform(
@@ -625,16 +592,19 @@ class PaymentControllerIntegrationTest extends PostgresContainer {
                 orderId, accountEntity, new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, key))
                 .andExpect(status().isCreated())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.orderId").value(orderId.toString()))
-                .andExpect(jsonPath("$.amount").value(246.00))
+                .andExpect(jsonPath(".paymentAttemptId").isNotEmpty())
                 .andExpect(jsonPath("$.provider").value("STRIPE"))
-                .andExpect(jsonPath("$.status").value("CREATED"))
-                .andExpect(jsonPath("$.idempotencyKey").value(key))
+                .andExpect(jsonPath("$.providerCheckoutId").value(SESSION_ID))
+                .andExpect(jsonPath("$.checkoutUrl").value(CHECKOUT_URL))
                 .andReturn();
-        UUID id = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asText());
+
+        UUID id = UUID.fromString(
+                objectMapper.readTree(result.getResponse().getContentAsString()).get("paymentAttemptId").asText());
+
         if (!paymentIds.contains(id)) {
             paymentIds.add(id);
         }
+
         return id;
     }
 }
