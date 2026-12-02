@@ -123,7 +123,8 @@ class StripeWebhookServiceTest {
     void handleWebhookEvent_WhenSignatureTimestampIsExpired_ShouldRejectWithoutEffects() throws Exception {
         var webhookEvent = succeededPaymentEvent(UUID.randomUUID());
         String payload = webhookEvent.toString();
-        String signatureHeader = signPayload(payload, WEBHOOK_SECRET, Instant.now().minusSeconds(3600).getEpochSecond());
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET,
+                Instant.now().minusSeconds(3600).getEpochSecond());
         when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
 
         Throwable webhookFailure = catchThrowable(
@@ -164,7 +165,8 @@ class StripeWebhookServiceTest {
     }
 
     @Test
-    void handleWebhookEvent_WhenSucceededEventDoesNotContainPaymentIntent_ShouldRejectWithoutEffects() throws Exception {
+    void handleWebhookEvent_WhenSucceededEventDoesNotContainPaymentIntent_ShouldRejectWithoutEffects()
+            throws Exception {
         var webhookEvent = succeededPaymentEvent(UUID.randomUUID());
         paymentIntentData(webhookEvent).put("object", "customer");
         String payload = webhookEvent.toString();
@@ -230,7 +232,6 @@ class StripeWebhookServiceTest {
     @Test
     void handleWebhookEvent_WhenPaymentAttemptDoesNotExist_ShouldRejectWithoutEffects() throws Exception {
         UUID paymentId = UUID.randomUUID();
-        UUID orderId = UUID.randomUUID();
         var webhookEvent = succeededPaymentEvent(paymentId);
         when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.empty());
         String payload = webhookEvent.toString();

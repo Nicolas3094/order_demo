@@ -1,0 +1,344 @@
+package com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.signPayload;
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.succeededPaymentEvent;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
+import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
+import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
+import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
+import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
+import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
+import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
+import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
+import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
+import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookSignatureException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
+import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
+import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
+
+@TestPropertySource(properties = "payments.stripe.webhook-secret=whsec_integration_test")
+class StripeWebhookServiceIntegrationTest extends PostgresContainer {
+    private static final String WEBHOOK_SECRET = "whsec_integration_test";
+    private static final String PROVIDER_REF = "pi_test_success";
+
+    @Autowired
+    private StripeWebhookService stripeWebhookService;
+    @Autowired
+    private PaymentAttemptCreationService paymentAttemptCreationService;
+    @Autowired
+    private PaymentAttemptTransitionService paymentAttemptTransitionService;
+    @Autowired
+    private PaymentAttemptRepository paymentAttemptRepository;
+    @Autowired
+    private OrderRepository orderRepository;
+    @Autowired
+    private ProductRepository productRepository;
+    @Autowired
+    private CustomerRepository customerRepository;
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
+    private final List<UUID> orderIds = new ArrayList<>();
+    private UUID customerId;
+    private UUID productId;
+    private UUID orderId;
+    private UUID paymentId;
+    private String productSku;
+
+    @BeforeEach
+    void setUp() {
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            var customer = customerRepository.saveAndFlush(
+                    new CustomerEntity(UUID.randomUUID() + "@example.com", "Webhook customer"));
+            customerId = customer.getId();
+            productSku = "WEBHOOK-" + UUID.randomUUID();
+            var product = productRepository.saveAndFlush(ProductEntity.builder()
+                    .sku(productSku)
+                    .name("Webhook product")
+                    .description("Product for webhook integration")
+                    .price(new BigDecimal("123.00"))
+                    .currency(Currency.MXN)
+                    .quantity(10L)
+                    .build());
+            productId = product.getId();
+        });
+        paymentId = createProcessingPayment();
+        orderId = orderIds.getFirst();
+    }
+
+    @AfterEach
+    void cleanUp() {
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            orderIds.forEach(createdOrderId -> paymentAttemptRepository.deleteAll(
+                    paymentAttemptRepository.findByOrderId(createdOrderId)));
+            paymentAttemptRepository.flush();
+            orderIds.forEach(orderRepository::deleteById);
+            orderRepository.flush();
+            productRepository.deleteById(productId);
+            customerRepository.deleteById(customerId);
+        });
+        orderIds.clear();
+    }
+
+    @Test
+    void shouldPersistSucceededPaymentAndPaidOrderWithoutReservingStockAgain() throws Exception {
+        String payload = succeededPaymentEvent(paymentId).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            entityManager.clear();
+            var persistedPayment = paymentAttemptRepository.findById(paymentId).orElseThrow();
+            var persistedOrder = orderRepository.findById(orderId).orElseThrow();
+            var persistedProduct = productRepository.findById(productId).orElseThrow();
+            assertThat(persistedPayment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
+            assertThat(persistedPayment.getProviderRef()).isEqualTo(PROVIDER_REF);
+            assertThat(persistedPayment.getProvider()).isEqualTo(PaymentProvider.STRIPE);
+            assertThat(persistedPayment.getAmount()).isEqualByComparingTo("246.00");
+            assertThat(persistedPayment.getCurrency()).isEqualTo(Currency.MXN);
+            assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.PAID);
+            assertThat(persistedOrder.getAmountTotal()).isEqualByComparingTo("246.00");
+            assertThat(persistedOrder.getItems()).hasSize(1);
+            assertThat(persistedOrder.getItems().getFirst().getQuantity()).isEqualTo(2L);
+            assertThat(persistedProduct.getQuantity()).isEqualTo(8L);
+            assertThat(paymentAttemptRepository.findByOrderId(orderId)).hasSize(1);
+        });
+    }
+
+    @Test
+    void shouldAcceptRepeatedSuccessWithoutChangingVersionsOrStock() throws Exception {
+        String payload = succeededPaymentEvent(paymentId).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+        var stateAfterFirstSuccess = readCheckoutState(paymentId);
+
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+
+        assertThat(readCheckoutState(paymentId)).isEqualTo(stateAfterFirstSuccess);
+        assertThat(paymentAttemptRepository.findByOrderId(orderId)).hasSize(1);
+    }
+
+    @Test
+    void shouldRejectInvalidSignatureWithoutChangingCheckout() throws Exception {
+        String payload = succeededPaymentEvent(paymentId).toString();
+        String signatureHeader = signPayload(payload, "whsec_another_secret");
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookSignatureException.class);
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @Test
+    void shouldRejectPayloadChangedAfterSigningWithoutChangingCheckout() throws Exception {
+        var webhookEvent = succeededPaymentEvent(paymentId);
+        String originalPayload = webhookEvent.toString();
+        String signatureHeader = signPayload(originalPayload, WEBHOOK_SECRET);
+        paymentIntentData(webhookEvent).put("amount_received", 1L);
+        String changedPayload = webhookEvent.toString();
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(changedPayload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookSignatureException.class);
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @Test
+    void shouldRejectExpiredSignatureWithoutChangingCheckout() throws Exception {
+        String payload = succeededPaymentEvent(paymentId).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET,
+                Instant.now().minusSeconds(3600).getEpochSecond());
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookSignatureException.class);
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @Test
+    void shouldIgnoreUnhandledSignedEventWithoutChangingCheckout() throws Exception {
+        var webhookEvent = succeededPaymentEvent(paymentId);
+        webhookEvent.put("type", "payment_intent.created");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = { 24599L, 24601L })
+    void shouldRejectDifferentReceivedAmountWithoutChangingCheckout(long receivedAmount) throws Exception {
+        var webhookEvent = succeededPaymentEvent(paymentId);
+        paymentIntentData(webhookEvent).put("amount_received", receivedAmount);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Payment attempt does not match with registered amount and/or currency.");
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @Test
+    void shouldRejectDifferentCurrencyWithoutChangingCheckout() throws Exception {
+        var webhookEvent = succeededPaymentEvent(paymentId);
+        paymentIntentData(webhookEvent).put("currency", "usd");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidPaymentStateException.class);
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @Test
+    void shouldRejectMissingPaymentWithoutChangingExistingCheckout() throws Exception {
+        String payload = succeededPaymentEvent(UUID.randomUUID()).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(PaymentNotFoundException.class);
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+        assertThat(paymentAttemptRepository.findByOrderId(orderId)).hasSize(1);
+    }
+
+    @Test
+    void shouldRejectSuccessForCancelledPaymentWithoutReservingRestoredStock() throws Exception {
+        paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
+        String payload = succeededPaymentEvent(paymentId).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        var cancelledCheckoutState = readCheckoutState(paymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidPaymentStateException.class);
+        assertThat(readCheckoutState(paymentId)).isEqualTo(cancelledCheckoutState);
+        assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(10L);
+    }
+
+    @Test
+    void shouldRollBackPaymentSuccessWhenOrderCannotBeMarkedPaid() throws Exception {
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            var persistedOrder = orderRepository.findById(orderId).orElseThrow();
+            persistedOrder.markAsPending();
+        });
+        String payload = succeededPaymentEvent(paymentId).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidOrderStateException.class);
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @Test
+    void shouldRejectProviderReferenceUsedByAnotherPaymentWithoutChangingEitherCheckout() throws Exception {
+        UUID secondPaymentId = createProcessingPayment();
+        String firstPayload = succeededPaymentEvent(paymentId).toString();
+        stripeWebhookService.handleWebhookEvent(firstPayload, signPayload(firstPayload, WEBHOOK_SECRET));
+        String secondPayload = succeededPaymentEvent(secondPaymentId).toString();
+        String signatureHeader = signPayload(secondPayload, WEBHOOK_SECRET);
+        var firstCheckoutState = readCheckoutState(paymentId);
+        var secondCheckoutState = readCheckoutState(secondPaymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(secondPayload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("A successful payment has the same provider reference.");
+        assertThat(readCheckoutState(paymentId)).isEqualTo(firstCheckoutState);
+        assertThat(readCheckoutState(secondPaymentId)).isEqualTo(secondCheckoutState);
+    }
+
+    private UUID createProcessingPayment() {
+        UUID createdOrderId = transactionTemplate.execute(transactionStatus -> {
+            var order = orderRepository.saveAndFlush(OrderEntity.builder()
+                    .customerId(customerId)
+                    .currency(Currency.MXN)
+                    .addItem(OrderItemEntity.builder()
+                            .sku(productSku)
+                            .description("Webhook item")
+                            .unitPrice(new BigDecimal("123.00"))
+                            .quantity(2L)
+                            .build())
+                    .build());
+            return order.getId();
+        });
+        orderIds.add(createdOrderId);
+        var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE,
+                UUID.randomUUID().toString());
+        var paymentAttemptResponse = paymentAttemptCreationService.createPaymentAttempt(
+                createdOrderId, createPaymentRequest);
+        paymentAttemptTransitionService.startProcessing(createdOrderId, paymentAttemptResponse.id());
+        return paymentAttemptResponse.id();
+    }
+
+    private ObjectNode paymentIntentData(ObjectNode webhookEvent) {
+        return (ObjectNode) webhookEvent.at("/data/object");
+    }
+
+    private CheckoutState readCheckoutState(UUID currentPaymentId) {
+        return transactionTemplate.execute(transactionStatus -> {
+            entityManager.clear();
+            var payment = paymentAttemptRepository.findById(currentPaymentId).orElseThrow();
+            var order = orderRepository.findById(payment.getOrderId()).orElseThrow();
+            var product = productRepository.findById(productId).orElseThrow();
+            return new CheckoutState(payment.getStatus(), payment.getProviderRef(), payment.getVersion(),
+                    payment.getAmount(), order.getStatus(), order.getVersion(), order.getAmountTotal(),
+                    product.getQuantity());
+        });
+    }
+
+    private record CheckoutState(PaymentStatus paymentStatus, String providerRef, Long paymentVersion,
+            BigDecimal paymentAmount, OrderStatus orderStatus, Long orderVersion, BigDecimal orderTotal,
+            Long stock) {
+    }
+}
