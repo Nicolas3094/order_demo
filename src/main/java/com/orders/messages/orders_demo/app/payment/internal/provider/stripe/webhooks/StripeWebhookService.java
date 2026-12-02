@@ -1,0 +1,95 @@
+package com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks;
+
+import java.util.Objects;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookSignatureException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeAmountConverter;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeProperties;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
+import com.stripe.exception.SignatureVerificationException;
+import com.stripe.model.Event;
+import com.stripe.model.PaymentIntent;
+import com.stripe.net.Webhook;
+
+@Service
+public class StripeWebhookService {
+
+    private final StripeProperties stripeProperties;
+    private final PaymentAttemptRepository paymentAttemptRepository;
+    private final PaymentAttemptTransitionService paymentAttemptTransitionService;
+    private final StripeAmountConverter stripeAmountConverter;
+
+    public StripeWebhookService(StripeProperties stripeProperties, PaymentAttemptRepository paymentAttemptRepository,
+            PaymentAttemptTransitionService paymentAttemptTransitionService,
+            StripeAmountConverter stripeAmountConverter) {
+        this.stripeProperties = stripeProperties;
+        this.paymentAttemptRepository = paymentAttemptRepository;
+        this.paymentAttemptTransitionService = paymentAttemptTransitionService;
+        this.stripeAmountConverter = stripeAmountConverter;
+    }
+
+    public void handleWebhookEvent(String payload, String sigHeader) {
+
+        Event event;
+
+        try {
+            event = Webhook.constructEvent(payload, sigHeader, stripeProperties.webhookSecret());
+        } catch (SignatureVerificationException e) {
+            throw new InvalidWebhookSignatureException();
+        }
+
+        switch (event.getType()) {
+            case "payment_intent.succeeded" -> handleOnSuccess(event);
+            default -> {
+            }
+        }
+    }
+
+    private void handleOnSuccess(Event event) {
+
+        var intent = event.getDataObjectDeserializer().getObject().orElseThrow(() -> new IllegalStateException(
+                "Stripe event data could not be deserialized."));
+
+        if (!(intent instanceof PaymentIntent paymentIntent)) {
+            throw new IllegalStateException(
+                    "Expected a PaymentIntent for payment_intent.succeeded.");
+        }
+
+        String paymentAttemptId = Objects.requireNonNull(paymentIntent.getMetadata().get("paymentAttemptId"));
+        String providerRef = paymentIntent.getId();
+
+        if (paymentAttemptId.isBlank()) {
+            throw new PaymentNotFoundException();
+        }
+
+        UUID paymentId = UUID.fromString(paymentAttemptId);
+
+        var persistedPayment = paymentAttemptRepository.findById(paymentId).orElseThrow(PaymentNotFoundException::new);
+
+        if (persistedPayment.getProvider() != PaymentProvider.STRIPE) {
+            throw new InvalidPaymentStateException("Payment attempt does not belong to Stripe.");
+        }
+
+        long receivedAmount = paymentIntent.getAmountReceived();
+        String receivedCurrency = paymentIntent.getCurrency();
+        long registeredAmount = stripeAmountConverter.toMinorUnits(persistedPayment.getAmount(),
+                persistedPayment.getCurrency());
+
+        if (receivedAmount != registeredAmount
+                || !receivedCurrency.equalsIgnoreCase(persistedPayment.getCurrency().name())) {
+            throw new InvalidPaymentStateException(
+                    "Payment attempt does not match with registered amount and/or currency.");
+        }
+
+        paymentAttemptTransitionService
+                .markAsSucceeded(persistedPayment.getOrderId(), paymentId, providerRef);
+    }
+
+}

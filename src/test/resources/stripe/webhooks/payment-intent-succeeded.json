@@ -1,0 +1,19 @@
+{
+  "id": "evt_test_success",
+  "object": "event",
+  "api_version": "SDK_API_VERSION",
+  "type": "payment_intent.succeeded",
+  "data": {
+    "object": {
+      "id": "pi_test_success",
+      "object": "payment_intent",
+      "status": "succeeded",
+      "amount": 24600,
+      "amount_received": 24600,
+      "currency": "mxn",
+      "metadata": {
+        "paymentAttemptId": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    }
+  }
+}

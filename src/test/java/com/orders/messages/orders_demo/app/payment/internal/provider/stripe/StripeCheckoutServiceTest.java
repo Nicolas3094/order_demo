@@ -190,7 +190,7 @@ class StripeCheckoutServiceTest {
     }
 
     private StripeCheckoutService createCheckoutService(String successUrl, String cancelUrl) {
-        return new StripeCheckoutService(stripeClient, new StripeProperties("sk_test_local", successUrl, cancelUrl),
+        return new StripeCheckoutService(stripeClient, new StripeProperties("sk_test_local", "whsec_test_local", successUrl, cancelUrl),
                 new StripeAmountConverter());
     }
 

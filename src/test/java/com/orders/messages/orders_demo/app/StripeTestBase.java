@@ -72,7 +72,7 @@ public abstract class StripeTestBase {
                 .build();
 
         stripeCheckoutService = new StripeCheckoutService(stripeClient,
-                new StripeProperties("sk_test_local_http_stub", SUCCESS_URL, CANCEL_URL), new StripeAmountConverter());
+                new StripeProperties("sk_test_local_http_stub", "whsec_test_local", SUCCESS_URL, CANCEL_URL), new StripeAmountConverter());
     }
 
     @AfterEach
@@ -82,7 +82,7 @@ public abstract class StripeTestBase {
 
     protected StripeCheckoutService newService() {
         return new StripeCheckoutService(stripeClient,
-                new StripeProperties("sk_test_local", "https://success", "https://cancel"),
+                new StripeProperties("sk_test_local", "whsec_test_local", "https://success", "https://cancel"),
                 new StripeAmountConverter());
     }
 

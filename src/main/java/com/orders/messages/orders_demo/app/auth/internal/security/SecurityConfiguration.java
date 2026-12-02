@@ -19,6 +19,9 @@ public class SecurityConfiguration {
             throws Exception {
 
         http.authorizeHttpRequests(authorize -> authorize
+                .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/stripe")
+                .permitAll()
+
                 .requestMatchers(
                         HttpMethod.POST,
                         "/api/v1/auth/register",
