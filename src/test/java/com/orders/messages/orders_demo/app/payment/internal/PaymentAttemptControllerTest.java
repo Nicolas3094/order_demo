@@ -1,10 +1,9 @@
 package com.orders.messages.orders_demo.app.payment.internal;
 
-import jakarta.persistence.OptimisticLockException;
-import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -27,6 +26,7 @@ import com.orders.messages.orders_demo.app.auth.api.AuthenticatedUser;
 import com.orders.messages.orders_demo.app.auth.internal.AccessTokenService;
 import com.orders.messages.orders_demo.app.auth.internal.UserRole;
 import com.orders.messages.orders_demo.app.auth.internal.security.SecurityConfiguration;
+import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.auth.internal.security.CustomerAccessPolicy;
 import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.order.api.OrderResponse;
@@ -42,19 +42,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
+import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentFailedRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentSucceededRequest;
-import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 
 @WebMvcTest(PaymentAttemptController.class)
 @Import({ SecurityConfiguration.class, AdminHttpTestConfiguration.class, CustomerAccessPolicy.class })
 public class PaymentAttemptControllerTest {
+
     @Autowired
     private MockMvc mvc;
     @Autowired
@@ -62,16 +65,14 @@ public class PaymentAttemptControllerTest {
 
     @MockitoBean
     private AccessTokenService accessTokenService;
-
     @MockitoBean
     private PaymentAttemptService paymentAttemptService;
     @MockitoBean
     private PaymentAttemptTransitionService paymentAttemptTransitionService;
     @MockitoBean
-    private PaymentAttemptCreationService paymentAttemptCreationService;
-
-    @MockitoBean
     private OrderInternalApi orderInternalApi;
+    @MockitoBean
+    private StripeCheckoutService stripeCheckoutService;
 
     private UUID orderId;
     private UUID paymentId;
@@ -79,6 +80,8 @@ public class PaymentAttemptControllerTest {
 
     private static final String DEFAULT_IDEMPOTENCY_KEY = "idempotency_key";
     private static final String DEFAULT_PROVIDER_REF = "provider_ref";
+    private static final String CHECKOUT_URL = "https://checkout.stripe.test/payment";
+    private static final String SESSION_ID = "cs_test_checkout";
 
     @BeforeEach
     public void setup() {
@@ -133,56 +136,6 @@ public class PaymentAttemptControllerTest {
 
         assertPaymentSuccessError(databaseFailureWithoutCause, HttpStatus.INTERNAL_SERVER_ERROR,
                 "Unexpected server error.");
-    }
-
-    private DataIntegrityViolationException createConstraintViolation(String constraintName) {
-        var sqlException = new SQLException("Internal SQL details: duplicate key.", "23505");
-        var constraintViolation = new ConstraintViolationException("Internal constraint details.", sqlException,
-                constraintName);
-        return new DataIntegrityViolationException("Internal database details.", constraintViolation);
-    }
-
-    private void assertPaymentSuccessError(DataIntegrityViolationException databaseFailure, HttpStatus expectedStatus,
-            String expectedMessage) throws Exception {
-        when(paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF))
-                .thenThrow(databaseFailure);
-        String paymentSuccessPath = "/api/v1/orders/" + orderId + "/payments/" + paymentId + "/succeeded";
-
-        mvc.perform(patch(paymentSuccessPath)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(new PaymentSucceededRequest(DEFAULT_PROVIDER_REF))))
-                .andExpect(status().is(expectedStatus.value()))
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.status").value(expectedStatus.value()))
-                .andExpect(jsonPath("$.error").value(expectedStatus.getReasonPhrase()))
-                .andExpect(jsonPath("$.message").value(expectedMessage))
-                .andExpect(jsonPath("$.path").value(paymentSuccessPath));
-
-        verify(paymentAttemptTransitionService).markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF);
-    }
-
-    @Test
-    void startProcessing_WhenJpaVersionIsStale_ShouldReturn409() throws Exception {
-        when(paymentAttemptTransitionService.startProcessing(orderId, paymentId))
-                .thenThrow(new OptimisticLockException("Stale payment"));
-
-        mvc.perform(patch("/api/v1/orders/{orderId}/payments/{paymentId}/processing", orderId, paymentId))
-                .andExpect(status().isConflict())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.status").value(409))
-                .andExpect(jsonPath("$.message").value("Resource was modified by another transaction. Please retry."));
-    }
-
-    @Test
-    void startProcessing_WhenSpringReportsStaleVersion_ShouldReturn409() throws Exception {
-        when(paymentAttemptTransitionService.startProcessing(orderId, paymentId))
-                .thenThrow(new ObjectOptimisticLockingFailureException(PaymentAttemptEntity.class, paymentId));
-
-        mvc.perform(patch("/api/v1/orders/{orderId}/payments/{paymentId}/processing", orderId, paymentId))
-                .andExpect(status().isConflict())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.status").value(409))
-                .andExpect(jsonPath("$.message").value("Resource was modified by another transaction. Please retry."));
     }
 
     @Test
@@ -253,58 +206,62 @@ public class PaymentAttemptControllerTest {
 
     @Test
     public void createPayment_WhenRequestIsValid_ShouldReturn201() throws Exception {
-        CreatePaymentAttemptRequest request = new CreatePaymentAttemptRequest(
-                PaymentProvider.NONE, DEFAULT_IDEMPOTENCY_KEY);
-        PaymentAttemptResponse paymentAttempt = createPaymentAttempt(paymentId, orderId);
-        when(paymentAttemptCreationService.createPaymentAttempt(orderId, request)).thenReturn(paymentAttempt);
-        when(orderInternalApi.getOrderById(orderId)).thenReturn(
-                OrderResponse.builder()
-                        .setId(orderId)
-                        .customerId(customerId)
-                        .build());
+        var orderResponse = OrderResponse.builder()
+                .setId(orderId)
+                .customerId(customerId)
+                .amountTotal(new BigDecimal("246.00"))
+                .currency(Currency.MXN)
+                .status(OrderStatus.PENDING_PAYMENT)
+                .build();
+        var request = new CreatePaymentAttemptRequest(PaymentProvider.NONE, DEFAULT_IDEMPOTENCY_KEY);
+        var paymentCheckoutResponse = createStripeCheckout(paymentId);
         var authenticatedOwner = new AuthenticatedUser(
                 UUID.randomUUID(),
                 customerId,
                 "owner@example.com",
-                UserRole.CUSTOMER, true);
+                UserRole.CUSTOMER,
+                true);
         var ownerAuthentication = new UsernamePasswordAuthenticationToken(
                 authenticatedOwner,
                 null,
                 List.of(new SimpleGrantedAuthority("ROLE_CUSTOMER")));
+        when(paymentAttemptService.initializeCheckout(orderId, request)).thenReturn(paymentCheckoutResponse);
+        when(orderInternalApi.getOrderById(orderId)).thenReturn(orderResponse);
 
-        mvc.perform(post("/api/v1/orders/{orderId}/payments", orderId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .with(authentication(ownerAuthentication))
-                .content(objectMapper.writeValueAsString(request)))
+        mvc.perform(
+                post("/api/v1/orders/{orderId}/payments", orderId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .with(authentication(ownerAuthentication))
+                        .content(objectMapper.writeValueAsString(request)))
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.id").value(paymentId.toString()))
-                .andExpect(jsonPath("$.provider").value("NONE"))
-                .andExpect(jsonPath("$.idempotencyKey").value(DEFAULT_IDEMPOTENCY_KEY))
-                .andExpect(jsonPath("$.status").value("CREATED"));
-        verify(paymentAttemptCreationService).createPaymentAttempt(orderId, request);
+                .andExpect(jsonPath("$.paymentAttemptId").value(paymentId.toString()))
+                .andExpect(jsonPath("$.provider").value("STRIPE"))
+                .andExpect(jsonPath("$.providerCheckoutId").value(SESSION_ID))
+                .andExpect(jsonPath("$.checkoutUrl").value(CHECKOUT_URL));
+
+        verify(paymentAttemptService).initializeCheckout(orderId, request);
     }
 
     @Test
     void createPayment_WhenPaymentNotFound_ShouldReturn404() throws Exception {
-        CreatePaymentAttemptRequest request = new CreatePaymentAttemptRequest(
-                PaymentProvider.NONE, DEFAULT_IDEMPOTENCY_KEY);
-        when(paymentAttemptCreationService.createPaymentAttempt(orderId, request))
-                .thenThrow(new PaymentNotFoundException());
+        var request = new CreatePaymentAttemptRequest(PaymentProvider.NONE, DEFAULT_IDEMPOTENCY_KEY);
+        var authenticatedOwner = new AuthenticatedUser(
+                UUID.randomUUID(),
+                customerId,
+                "owner@example.com",
+                UserRole.CUSTOMER,
+                true);
+        var ownerAuthentication = new UsernamePasswordAuthenticationToken(
+                authenticatedOwner,
+                null,
+                List.of(new SimpleGrantedAuthority("ROLE_CUSTOMER")));
+        when(paymentAttemptService.initializeCheckout(orderId, request)).thenThrow(new PaymentNotFoundException());
         when(orderInternalApi.getOrderById(orderId)).thenReturn(
                 OrderResponse.builder()
                         .setId(orderId)
                         .customerId(customerId)
                         .build());
-        var authenticatedOwner = new AuthenticatedUser(
-                UUID.randomUUID(),
-                customerId,
-                "owner@example.com",
-                UserRole.CUSTOMER, true);
-        var ownerAuthentication = new UsernamePasswordAuthenticationToken(
-                authenticatedOwner,
-                null,
-                List.of(new SimpleGrantedAuthority("ROLE_CUSTOMER")));
 
         mvc.perform(post("/api/v1/orders/{orderId}/payments", orderId)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -320,10 +277,8 @@ public class PaymentAttemptControllerTest {
 
     @Test
     public void createPayment_WhenValidationFailsWithEmptyProvider_ShouldReturn400() throws Exception {
-        CreatePaymentAttemptRequest request = new CreatePaymentAttemptRequest(
-                null, DEFAULT_IDEMPOTENCY_KEY);
-        PaymentAttemptResponse paymentAttempt = createPaymentAttempt(paymentId, orderId);
-        when(paymentAttemptCreationService.createPaymentAttempt(orderId, request)).thenReturn(paymentAttempt);
+        var request = new CreatePaymentAttemptRequest(null, DEFAULT_IDEMPOTENCY_KEY);
+        when(paymentAttemptService.initializeCheckout(orderId, request)).thenReturn(createStripeCheckout(paymentId));
 
         mvc.perform(post("/api/v1/orders/{orderId}/payments", orderId)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -338,10 +293,8 @@ public class PaymentAttemptControllerTest {
 
     @Test
     public void createPayment_WhenValidationFailsWithEmptyIdempotencyKey_ShouldReturn400() throws Exception {
-        CreatePaymentAttemptRequest request = new CreatePaymentAttemptRequest(
-                PaymentProvider.NONE, null);
-        PaymentAttemptResponse paymentAttempt = createPaymentAttempt(paymentId, orderId);
-        when(paymentAttemptCreationService.createPaymentAttempt(orderId, request)).thenReturn(paymentAttempt);
+        var request = new CreatePaymentAttemptRequest(PaymentProvider.NONE, null);
+        when(paymentAttemptService.initializeCheckout(orderId, request)).thenReturn(createStripeCheckout(paymentId));
 
         mvc.perform(post("/api/v1/orders/{orderId}/payments", orderId)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -352,22 +305,6 @@ public class PaymentAttemptControllerTest {
                 .andExpect(jsonPath("$.error").value("Bad Request"))
                 .andExpect(jsonPath("$.message").value("Payment must have idempotency key."))
                 .andExpect(jsonPath("$.path").value("/api/v1/orders/" + orderId + "/payments"));
-    }
-
-    @Test
-    public void startProcessing_ShouldReturn200() throws Exception {
-        PaymentAttemptResponse paymentAttempt = createPaymentAttemptWithStatus(paymentId, orderId,
-                PaymentStatus.PROCESSING);
-        when(paymentAttemptTransitionService.startProcessing(orderId, paymentId)).thenReturn(paymentAttempt);
-
-        mvc.perform(patch("/api/v1/orders/{orderId}/payments/{paymentId}/processing", orderId, paymentId))
-                .andExpect(status().isOk())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.id").value(paymentId.toString()))
-                .andExpect(jsonPath("$.provider").value("NONE"))
-                .andExpect(jsonPath("$.idempotencyKey").value(DEFAULT_IDEMPOTENCY_KEY))
-                .andExpect(jsonPath("$.status").value("PROCESSING"));
-        verify(paymentAttemptTransitionService).startProcessing(orderId, paymentId);
     }
 
     @Test
@@ -424,6 +361,40 @@ public class PaymentAttemptControllerTest {
                 .andExpect(jsonPath("$.idempotencyKey").value(DEFAULT_IDEMPOTENCY_KEY))
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
         verify(paymentAttemptTransitionService).markAsCancelled(orderId, paymentId);
+    }
+
+    private DataIntegrityViolationException createConstraintViolation(String constraintName) {
+        var sqlException = new SQLException("Internal SQL details: duplicate key.", "23505");
+        var constraintViolation = new ConstraintViolationException("Internal constraint details.", sqlException,
+                constraintName);
+        return new DataIntegrityViolationException("Internal database details.", constraintViolation);
+    }
+
+    private void assertPaymentSuccessError(DataIntegrityViolationException databaseFailure, HttpStatus expectedStatus,
+            String expectedMessage) throws Exception {
+        when(paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF))
+                .thenThrow(databaseFailure);
+        String paymentSuccessPath = "/api/v1/orders/" + orderId + "/payments/" + paymentId + "/succeeded";
+
+        mvc.perform(patch(paymentSuccessPath)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new PaymentSucceededRequest(DEFAULT_PROVIDER_REF))))
+                .andExpect(status().is(expectedStatus.value()))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(expectedStatus.value()))
+                .andExpect(jsonPath("$.error").value(expectedStatus.getReasonPhrase()))
+                .andExpect(jsonPath("$.message").value(expectedMessage))
+                .andExpect(jsonPath("$.path").value(paymentSuccessPath));
+
+        verify(paymentAttemptTransitionService).markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF);
+    }
+
+    private static PaymentCheckoutResponse createStripeCheckout(UUID paymentId) {
+        return new PaymentCheckoutResponse(
+                paymentId,
+                PaymentProvider.STRIPE,
+                SESSION_ID,
+                CHECKOUT_URL);
     }
 
     private static PaymentAttemptResponse createPaymentAttempt(UUID id, UUID orderId) {

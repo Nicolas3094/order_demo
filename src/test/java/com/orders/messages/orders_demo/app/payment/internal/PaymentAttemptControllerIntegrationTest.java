@@ -51,7 +51,7 @@ import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.Stri
 
 @AutoConfigureMockMvc
 @Import(AdminHttpTestConfiguration.class)
-class PaymentControllerIntegrationTest extends PostgresContainer {
+class PaymentAttemptControllerIntegrationTest extends PostgresContainer {
     @Autowired
     private MockMvc mockMvc;
     @Autowired
