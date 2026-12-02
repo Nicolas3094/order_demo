@@ -289,29 +289,6 @@ public class GlobalExceptionHandler {
      *
      * @param e       the unexpected exception.
      * @param request the current HTTP request.
-     * @return a {@code 502 Bad Gateway} response containing the
-     *         standardized error payload.
-     */
-    @ExceptionHandler(Exception.class)
-    public ResponseEntity<ErrorResponse> handleBadGatewayException(
-            Exception e, HttpServletRequest request) {
-
-        ErrorResponse response = new ErrorResponse(
-                Instant.now(),
-                HttpStatus.BAD_GATEWAY.value(),
-                HttpStatus.BAD_GATEWAY.getReasonPhrase(),
-                "Bad gateway.",
-                request.getRequestURI());
-
-        return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
-                .body(response);
-    }
-
-    /**
-     * Handles unexpected exceptions not explicitly mapped by the application.
-     *
-     * @param e       the unexpected exception.
-     * @param request the current HTTP request.
      * @return a {@code 500 Internal Server Error} response containing the
      *         standardized error payload.
      */
@@ -427,6 +404,28 @@ public class GlobalExceptionHandler {
                 request.getRequestURI());
 
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(response);
+    }
+
+    /**
+     * Handles generic bad gateway responses.
+     *
+     * @param e       the runtime generic exception.
+     * @param request the current HTTP request.
+     * @return a {@code 502 Bad Gateway} response containing the standardized error
+     *         payload.
+     */
+    private static ResponseEntity<ErrorResponse> handleBadGatewayException(
+            Exception e, HttpServletRequest request) {
+
+        ErrorResponse response = new ErrorResponse(
+                Instant.now(),
+                HttpStatus.BAD_GATEWAY.value(),
+                HttpStatus.BAD_GATEWAY.getReasonPhrase(),
+                "Bad gateway.",
+                request.getRequestURI());
+
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                 .body(response);
     }
 

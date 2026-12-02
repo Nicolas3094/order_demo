@@ -59,10 +59,6 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
     private PaymentAttemptCreationService paymentCreationService;
     @Autowired
     private PaymentAttemptTransitionService paymentTransitionService;
-    @MockitoSpyBean
-    private PaymentCheckoutStateService checkoutStateService;
-    @MockitoBean
-    private StripeCheckoutService stripeCheckoutService;
     @Autowired
     private PaymentAttemptRepository paymentRepository;
     @Autowired
@@ -74,6 +70,12 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
     @Autowired
     private TransactionTemplate transactionTemplate;
 
+    @MockitoSpyBean
+    private PaymentCheckoutStateService checkoutStateService;
+
+    @MockitoBean
+    private StripeCheckoutService stripeCheckoutService;
+
     private UUID orderId;
     private UUID productId;
     private UUID customerId;
@@ -84,16 +86,38 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
     void setUp() {
         createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, UUID.randomUUID().toString());
         checkoutId = "cs_test_" + UUID.randomUUID();
+    }
+
+    @BeforeEach
+    void setupDatabase() {
         transactionTemplate.executeWithoutResult(transactionStatus -> {
-            var customer = customerRepository.saveAndFlush(new CustomerEntity(UUID.randomUUID() + "@example.com", "Customer"));
+
+            var customer = customerRepository.saveAndFlush(
+                    new CustomerEntity(UUID.randomUUID() + "@example.com", "Customer"));
+
             customerId = customer.getId();
-            var product = productRepository.saveAndFlush(ProductEntity.builder().sku("SKU-" + UUID.randomUUID())
-                    .name("Checkout product").description("Product").price(new BigDecimal("123.50"))
-                    .currency(Currency.USD).quantity(100L).build());
+
+            var product = productRepository.saveAndFlush(
+                    ProductEntity.builder()
+                            .sku("SKU-" + UUID.randomUUID())
+                            .name("Checkout product")
+                            .description("Product")
+                            .price(new BigDecimal("123.50"))
+                            .currency(Currency.USD)
+                            .quantity(100L).build());
             productId = product.getId();
-            var order = orderRepository.saveAndFlush(OrderEntity.builder().customerId(customerId).currency(Currency.USD)
-                    .addItem(OrderItemEntity.builder().sku(product.getSku()).description("Checkout item")
-                            .unitPrice(new BigDecimal("123.50")).quantity(2L).build()).build());
+
+            var order = orderRepository.saveAndFlush(OrderEntity.builder()
+                    .customerId(customerId)
+                    .currency(Currency.USD)
+                    .addItem(OrderItemEntity.builder()
+                            .sku(product.getSku())
+                            .description("Checkout item")
+                            .unitPrice(new BigDecimal("123.50"))
+                            .quantity(2L)
+                            .build())
+                    .build());
+
             orderId = order.getId();
         });
     }
@@ -112,17 +136,7 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldCommitProcessingBeforeProviderCallAndPersistCheckoutBeforeReturning() throws Exception {
-        when(stripeCheckoutService.createCheckoutSession(any())).thenAnswer(invocation -> {
-            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
-            StripeCheckoutRequest checkoutRequest = invocation.getArgument(0);
-            var committedPayment = paymentRepository.findById(checkoutRequest.paymentAttemptId()).orElseThrow();
-            assertThat(committedPayment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
-            assertThat(committedPayment.getCurrency()).isEqualTo(Currency.USD);
-            assertThat(committedPayment.getAmount()).isEqualByComparingTo("247.00");
-            assertThat(committedPayment.getProviderCheckoutId()).isNull();
-            assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(98L);
-            return new StripeCheckoutResponse(checkoutId, CHECKOUT_URL);
-        });
+        mockStripeCheckoutAndVerifyCommittedPaymentBeforeProviderCall();
 
         var checkoutResponse = paymentCheckoutService.createCheckout(orderId, createPaymentRequest);
 
@@ -131,20 +145,23 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
         assertThat(persistedPayment.getCheckoutUrl()).isEqualTo(CHECKOUT_URL);
         assertThat(persistedPayment.getProviderRef()).isNull();
         assertThat(persistedPayment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
-        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
+                .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
     }
 
     @Test
     void shouldReuseStoredCheckoutWithoutAnotherProviderRequestOrStockReservation() throws Exception {
-        when(stripeCheckoutService.createCheckoutSession(any())).thenReturn(new StripeCheckoutResponse(checkoutId, CHECKOUT_URL));
         var firstCheckout = paymentCheckoutService.createCheckout(orderId, createPaymentRequest);
         Long paymentVersion = paymentRepository.findById(firstCheckout.paymentAttemptId()).orElseThrow().getVersion();
+        when(stripeCheckoutService.createCheckoutSession(any()))
+                .thenReturn(new StripeCheckoutResponse(checkoutId, CHECKOUT_URL));
 
         var repeatedCheckout = paymentCheckoutService.createCheckout(orderId, createPaymentRequest);
 
         assertThat(repeatedCheckout).isEqualTo(firstCheckout);
         assertThat(paymentRepository.findByOrderId(orderId)).hasSize(1);
-        assertThat(paymentRepository.findById(firstCheckout.paymentAttemptId()).orElseThrow().getVersion()).isEqualTo(paymentVersion);
+        assertThat(paymentRepository.findById(firstCheckout.paymentAttemptId()).orElseThrow().getVersion())
+                .isEqualTo(paymentVersion);
         assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(98L);
         verify(stripeCheckoutService).createCheckoutSession(any());
     }
@@ -155,8 +172,10 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
         when(stripeCheckoutService.createCheckoutSession(any())).thenThrow(connectionFailure)
                 .thenReturn(new StripeCheckoutResponse(checkoutId, CHECKOUT_URL));
 
-        assertThatThrownBy(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest)).isSameAs(connectionFailure);
-        var uncertainPayment = paymentRepository.findByIdempotencyKey(createPaymentRequest.idempotencyKey()).orElseThrow();
+        assertThatThrownBy(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest))
+                .isSameAs(connectionFailure);
+        var uncertainPayment = paymentRepository.findByIdempotencyKey(createPaymentRequest.idempotencyKey())
+                .orElseThrow();
         assertThat(uncertainPayment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
         assertThat(uncertainPayment.getProviderCheckoutId()).isNull();
         assertThat(uncertainPayment.getCheckoutUrl()).isNull();
@@ -173,12 +192,16 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldRetrySameAttemptWhenProviderSucceededButAssociationCouldNotBeSaved() throws Exception {
-        when(stripeCheckoutService.createCheckoutSession(any())).thenReturn(new StripeCheckoutResponse(checkoutId, CHECKOUT_URL));
+        when(stripeCheckoutService.createCheckoutSession(any()))
+                .thenReturn(new StripeCheckoutResponse(checkoutId, CHECKOUT_URL));
         var storageFailure = new DataAccessResourceFailureException("Storage unavailable.");
-        doThrow(storageFailure).doCallRealMethod().when(checkoutStateService).associateCheckout(any(), any(), any(), any(), any());
+        doThrow(storageFailure).doCallRealMethod().when(checkoutStateService).associateCheckout(any(), any(), any(),
+                any(), any());
 
-        assertThatThrownBy(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest)).isSameAs(storageFailure);
-        var unassociatedPayment = paymentRepository.findByIdempotencyKey(createPaymentRequest.idempotencyKey()).orElseThrow();
+        assertThatThrownBy(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest))
+                .isSameAs(storageFailure);
+        var unassociatedPayment = paymentRepository.findByIdempotencyKey(createPaymentRequest.idempotencyKey())
+                .orElseThrow();
         assertThat(unassociatedPayment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
         assertThat(unassociatedPayment.getProviderCheckoutId()).isNull();
 
@@ -201,8 +224,10 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
         });
         var checkoutExecutor = Executors.newFixedThreadPool(2);
         try {
-            var firstCheckoutFuture = checkoutExecutor.submit(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest));
-            var secondCheckoutFuture = checkoutExecutor.submit(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest));
+            var firstCheckoutFuture = checkoutExecutor
+                    .submit(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest));
+            var secondCheckoutFuture = checkoutExecutor
+                    .submit(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest));
 
             var firstCheckout = firstCheckoutFuture.get(20, TimeUnit.SECONDS);
             var secondCheckout = secondCheckoutFuture.get(20, TimeUnit.SECONDS);
@@ -230,7 +255,8 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
         assertThatThrownBy(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest))
                 .isInstanceOf(InvalidPaymentStateException.class);
 
-        var cancelledPayment = paymentRepository.findByIdempotencyKey(createPaymentRequest.idempotencyKey()).orElseThrow();
+        var cancelledPayment = paymentRepository.findByIdempotencyKey(createPaymentRequest.idempotencyKey())
+                .orElseThrow();
         assertThat(cancelledPayment.getStatus()).isEqualTo(PaymentStatus.CANCELLED);
         assertThat(cancelledPayment.getProviderCheckoutId()).isNull();
         assertThat(cancelledPayment.getCheckoutUrl()).isNull();
@@ -260,17 +286,21 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
                 .setParameter("paymentId", paymentResponse.id()).executeUpdate());
 
         assertThatThrownBy(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest))
-                .isInstanceOf(InvalidPaymentStateException.class).hasMessage("Expired payment attempts cannot start processing.");
+                .isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Expired payment attempts cannot start processing.");
 
-        assertThat(paymentRepository.findById(paymentResponse.id()).orElseThrow().getStatus()).isEqualTo(PaymentStatus.CREATED);
+        assertThat(paymentRepository.findById(paymentResponse.id()).orElseThrow().getStatus())
+                .isEqualTo(PaymentStatus.CREATED);
         verifyNoInteractions(stripeCheckoutService);
     }
 
     @Test
     void shouldRejectReopeningPaidAttemptEvenWhenItHasStoredCheckout() throws Exception {
-        when(stripeCheckoutService.createCheckoutSession(any())).thenReturn(new StripeCheckoutResponse(checkoutId, CHECKOUT_URL));
+        when(stripeCheckoutService.createCheckoutSession(any()))
+                .thenReturn(new StripeCheckoutResponse(checkoutId, CHECKOUT_URL));
         var firstCheckout = paymentCheckoutService.createCheckout(orderId, createPaymentRequest);
-        paymentTransitionService.markAsSucceeded(orderId, firstCheckout.paymentAttemptId(), "payment-ref-" + UUID.randomUUID());
+        paymentTransitionService.markAsSucceeded(orderId, firstCheckout.paymentAttemptId(),
+                "payment-ref-" + UUID.randomUUID());
 
         assertThatThrownBy(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest))
                 .isInstanceOf(InvalidPaymentStateException.class);
@@ -294,4 +324,23 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
         assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(100L);
         verifyNoInteractions(stripeCheckoutService);
     }
+
+    private void mockStripeCheckoutAndVerifyCommittedPaymentBeforeProviderCall() throws Exception {
+        when(stripeCheckoutService.createCheckoutSession(any())).thenAnswer(invocation -> {
+
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+
+            StripeCheckoutRequest checkoutRequest = invocation.getArgument(0);
+            var committedPayment = paymentRepository.findById(checkoutRequest.paymentAttemptId()).orElseThrow();
+
+            assertThat(committedPayment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
+            assertThat(committedPayment.getCurrency()).isEqualTo(Currency.USD);
+            assertThat(committedPayment.getAmount()).isEqualByComparingTo("247.00");
+            assertThat(committedPayment.getProviderCheckoutId()).isNull();
+            assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(98L);
+
+            return new StripeCheckoutResponse(checkoutId, CHECKOUT_URL);
+        });
+    }
+
 }

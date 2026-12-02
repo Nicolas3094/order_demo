@@ -18,7 +18,8 @@ public class StripeCheckoutService {
     private final StripeProperties stripeProperties;
     private final StripeAmountConverter stripeAmountConverter;
 
-    public StripeCheckoutService(StripeClient stripeClient, StripeProperties stripeProperties,
+    public StripeCheckoutService(StripeClient stripeClient,
+            StripeProperties stripeProperties,
             StripeAmountConverter stripeAmountConverter) {
         this.stripeClient = stripeClient;
         this.stripeProperties = stripeProperties;
@@ -57,8 +58,10 @@ public class StripeCheckoutService {
         var priceData = SessionCreateParams.LineItem.PriceData.builder()
                 .setCurrency(currencyCode)
                 .setUnitAmount(amountInMinorUnits)
-                .setProductData(SessionCreateParams.LineItem.PriceData.ProductData.builder()
-                        .setName("Order payment").build())
+                .setProductData(
+                        SessionCreateParams.LineItem.PriceData.ProductData.builder()
+                                .setName("Order payment")
+                                .build())
                 .build();
         var sessionCreateParams = SessionCreateParams.builder()
                 .setMode(SessionCreateParams.Mode.PAYMENT)
@@ -66,20 +69,29 @@ public class StripeCheckoutService {
                 .setCancelUrl(stripeProperties.cancelUrl())
                 .setClientReferenceId(paymentAttemptId)
                 .putMetadata("paymentAttemptId", paymentAttemptId)
-                .setPaymentIntentData(SessionCreateParams.PaymentIntentData.builder()
-                        .putMetadata("paymentAttemptId", paymentAttemptId).build())
-                .addLineItem(SessionCreateParams.LineItem.builder()
-                        .setPriceData(priceData).setQuantity(1L).build())
+                .setPaymentIntentData(
+                        SessionCreateParams.PaymentIntentData.builder()
+                                .putMetadata("paymentAttemptId", paymentAttemptId)
+                                .build())
+                .addLineItem(
+                        SessionCreateParams.LineItem.builder()
+                                .setPriceData(priceData).setQuantity(1L)
+                                .build())
                 .build();
         var requestOptions = RequestOptions.builder()
                 .setIdempotencyKey("checkout-session:" + paymentAttemptId)
                 .build();
 
         var checkoutSession = stripeClient.v1().checkout().sessions().create(sessionCreateParams, requestOptions);
-        if (checkoutSession == null || !StringUtils.hasText(checkoutSession.getId())
+
+        if (checkoutSession == null
+                || !StringUtils.hasText(checkoutSession.getId())
                 || !StringUtils.hasText(checkoutSession.getUrl())) {
+
             throw new IllegalStateException("Stripe did not return a Checkout session ID and URL.");
+
         }
+
         return new StripeCheckoutResponse(checkoutSession.getId(), checkoutSession.getUrl());
     }
 
