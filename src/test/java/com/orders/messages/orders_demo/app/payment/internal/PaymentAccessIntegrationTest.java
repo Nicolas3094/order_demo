@@ -366,23 +366,6 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    void shouldAllowAdministratorMarkingPaymentSucceededWithRealToken() throws Exception {
-
-        var paymentResponse = createPaymentForOwner();
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/succeeded", orderId, paymentResponse.paymentAttemptId())
-                .header(HttpHeaders.AUTHORIZATION, adminAuthorization)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(new PaymentSucceededRequest("provider-" + UUID.randomUUID()))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("SUCCEEDED"));
-
-        transactionTemplate.executeWithoutResult(transactionStatus -> {
-            assertThat(paymentAttemptRepository.findById(paymentResponse.paymentAttemptId()).orElseThrow().getStatus())
-                    .isEqualTo(PaymentStatus.SUCCEEDED);
-        });
-    }
-
-    @Test
     void shouldRejectOwnerMarkingPaymentFailedWithRealToken() throws Exception {
 
         var paymentResponse = createPaymentForOwner();
@@ -408,23 +391,6 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
                 .andExpect(status().isForbidden());
 
         assertThat(readCheckoutState(orderId)).isEqualTo(initialCheckoutState);
-    }
-
-    @Test
-    void shouldAllowAdministratorMarkingPaymentFailedWithRealToken() throws Exception {
-
-        var paymentResponse = createPaymentForOwner();
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/failed", orderId, paymentResponse.paymentAttemptId())
-                .header(HttpHeaders.AUTHORIZATION, adminAuthorization)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(new PaymentFailedRequest(402, "Declined"))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("FAILED"));
-
-        transactionTemplate.executeWithoutResult(transactionStatus -> {
-            assertThat(paymentAttemptRepository.findById(paymentResponse.paymentAttemptId()).orElseThrow().getStatus())
-                    .isEqualTo(PaymentStatus.FAILED);
-        });
     }
 
     /*

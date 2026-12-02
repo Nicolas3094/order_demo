@@ -20,8 +20,6 @@ import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
-import com.orders.messages.orders_demo.app.payment.api.PaymentFailedRequest;
-import com.orders.messages.orders_demo.app.payment.api.PaymentSucceededRequest;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 
 import jakarta.validation.Valid;
@@ -83,33 +81,6 @@ public class PaymentAttemptController {
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(paymentAttemptService.initializeCheckout(orderId, paymentRequest));
-    }
-
-    // TODO: Replace manual stat
-    // ion with payment gateway webhook. The
-    // payment provider will notify successful payments asynchronously.
-    @PatchMapping("/{paymentId}/succeeded")
-    public ResponseEntity<PaymentAttemptResponse> markPaymentAsSucceeded(
-            @PathVariable UUID orderId,
-            @PathVariable UUID paymentId,
-            @RequestBody PaymentSucceededRequest paymentSucceededRequest) {
-        return ResponseEntity.ok(
-                paymentAttemptTransitionService.markAsSucceeded(
-                        orderId, paymentId,
-                        paymentSucceededRequest.providerRef()));
-    }
-
-    // TODO: Replace manual state transition with payment gateway webhook. Failure
-    // information will come directly from the payment provider.
-    @PatchMapping("/{paymentId}/failed")
-    public ResponseEntity<PaymentAttemptResponse> markPaymentAsFailed(
-            @PathVariable UUID orderId,
-            @PathVariable UUID paymentId,
-            @RequestBody PaymentFailedRequest paymentFailedRequest) {
-        return ResponseEntity.ok(
-                paymentAttemptTransitionService.markAsFailed(
-                        orderId, paymentId, paymentFailedRequest.code(),
-                        paymentFailedRequest.errorMessage()));
     }
 
     @PatchMapping("/{paymentId}/cancel")

@@ -44,15 +44,13 @@ import com.orders.messages.orders_demo.app.order.api.CreateOrderRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemResponse;
 import com.orders.messages.orders_demo.app.order.api.OrderResponse;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
-import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
-import com.orders.messages.orders_demo.app.payment.api.PaymentSucceededRequest;
-import com.orders.messages.orders_demo.app.payment.api.PaymentFailedRequest;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
+import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.api.CreateProductRequest;
 import com.orders.messages.orders_demo.app.product.api.ProductResponse;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
@@ -79,6 +77,8 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
     private UserAccountRepository userAccountRepository;
     @Autowired
     private TransactionTemplate transactionTemplate;
+    @Autowired
+    private PaymentAttemptTransitionService paymentAttemptTransitionService;
 
     @MockitoBean
     private StripeCheckoutService stripeCheckoutService;
@@ -207,50 +207,6 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
             assertThat(persistedItem.getLineTotal()).isEqualByComparingTo("246.00");
             assertThat(persistedProduct.getQuantity()).isEqualTo(5L);
             assertThat(paymentAttemptRepository.findByOrderId(orderId)).isEmpty();
-        });
-    }
-
-    @Test
-    void shouldRecordFailedPaymentThroughHttpAndReleaseStockWithUnchangedOrderTotal() throws Exception {
-        final String idempotencyKey = UUID.randomUUID().toString();
-
-        UUID orderId = postOrder(ownerAccount.getCustomerId());
-        OrderItemResponse existingItem = addOrderItem(orderId, SKU, 2L);
-        UUID paymentId = postPaymentAttempt(orderId, idempotencyKey);
-        var request = new PaymentFailedRequest(402, "Payment declined.");
-
-        mockMvc.perform(patch("/api/v1/orders/{orderId}/payments/{paymentId}/failed", orderId, paymentId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isOk())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.id").value(paymentId.toString()))
-                .andExpect(jsonPath("$.orderId").value(orderId.toString()))
-                .andExpect(jsonPath("$.status").value("FAILED"))
-                .andExpect(jsonPath("$.failureCode").value(402))
-                .andExpect(jsonPath("$.failureMessage").value("Payment declined."));
-
-        transactionTemplate.executeWithoutResult(status -> {
-            var persistedOrder = orderRepository.findById(orderId).orElseThrow();
-            var persistedProduct = productRepository.findById(productId).orElseThrow();
-            var persistedPayment = paymentAttemptRepository.findById(paymentId).orElseThrow();
-
-            assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
-            assertThat(persistedOrder.getAmountTotal()).isEqualByComparingTo("246.00");
-            assertThat(persistedOrder.getItems()).hasSize(1);
-            var persistedItem = persistedOrder.getItems().get(0);
-            assertThat(persistedItem.getId()).isEqualTo(existingItem.id());
-            assertThat(persistedItem.getQuantity()).isEqualTo(2L);
-            assertThat(persistedItem.getLineTotal()).isEqualByComparingTo("246.00");
-            assertThat(persistedProduct.getQuantity()).isEqualTo(5L);
-            assertThat(persistedPayment.getStatus()).isEqualTo(PaymentStatus.FAILED);
-            assertThat(persistedPayment.getFailureCode()).isEqualTo(402);
-            assertThat(persistedPayment.getFailureMessage()).isEqualTo("Payment declined.");
-            assertThat(persistedPayment.getAmount()).isEqualByComparingTo("246.00");
-            assertThat(persistedPayment.getOrderId()).isEqualTo(orderId);
-            assertThat(persistedPayment.getIdempotencyKey()).isEqualTo(idempotencyKey);
-            assertThat(persistedPayment.getProviderRef()).isNull();
-            assertThat(paymentAttemptRepository.findByOrderId(orderId)).hasSize(1);
         });
     }
 
@@ -423,25 +379,10 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
         return response;
     }
 
-    private PaymentAttemptResponse markPaymentAsSucceeded(UUID orderId, UUID paymentId, String idempotencyKey)
+    private void markPaymentAsSucceeded(UUID orderId, UUID paymentId, String idempotencyKey)
             throws Exception {
-        PaymentSucceededRequest paymentSucceededRequest = new PaymentSucceededRequest(SESSION_ID);
+        paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, idempotencyKey);
 
-        var resultMvc = mockMvc
-                .perform(patch("/api/v1/orders/{orderId}/payments/{paymentId}/succeeded", orderId, paymentId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(paymentSucceededRequest)))
-                .andExpect(status().isOk())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.id").value(paymentId.toString()))
-                .andExpect(jsonPath("$.provider").value("STRIPE"))
-                .andExpect(jsonPath("$.idempotencyKey").value(idempotencyKey))
-                .andExpect(jsonPath("$.status").value("SUCCEEDED")).andReturn();
-
-        PaymentAttemptResponse response = objectMapper.readValue(resultMvc.getResponse().getContentAsString(),
-                PaymentAttemptResponse.class);
-
-        return response;
     }
 
     private UUID postPaymentAttempt(UUID orderId, String idempotencyKey)

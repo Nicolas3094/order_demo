@@ -186,57 +186,6 @@ class PaymentAttemptControllerIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    void shouldMarkPaymentSucceededThroughHttpAndPersistPaymentAndOrderStatuses() throws Exception {
-        var account = persistAccount();
-        UUID orderId = persistOrder(account.getCustomerId());
-        markPaymentInProgress(orderId);
-        UUID paymentId = persistPayment(orderId, PaymentStatus.PROCESSING);
-
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/succeeded", orderId, paymentId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(new PaymentSucceededRequest("provider-ref-123"))))
-                .andExpect(status().isOk())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.id").value(paymentId.toString()))
-                .andExpect(jsonPath("$.status").value("SUCCEEDED"))
-                .andExpect(jsonPath("$.providerRef").value("provider-ref-123"));
-
-        transactionTemplate.executeWithoutResult(status -> {
-            PaymentAttemptEntity payment = paymentRepository.findById(paymentId).orElseThrow();
-            assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
-            assertThat(payment.getProviderRef()).isEqualTo("provider-ref-123");
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAID);
-        });
-    }
-
-    @Test
-    void shouldMarkPaymentFailedThroughHttpAndPersistFailureDetails() throws Exception {
-        var account = persistAccount();
-        UUID orderId = persistOrder(account.getCustomerId());
-        markPaymentInProgress(orderId);
-        UUID paymentId = persistPayment(orderId, PaymentStatus.PROCESSING);
-
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/failed", orderId, paymentId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(new PaymentFailedRequest(402, "Payment declined."))))
-                .andExpect(status().isOk())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.id").value(paymentId.toString()))
-                .andExpect(jsonPath("$.status").value("FAILED"))
-                .andExpect(jsonPath("$.failureCode").value(402))
-                .andExpect(jsonPath("$.failureMessage").value("Payment declined."));
-
-        transactionTemplate.executeWithoutResult(status -> {
-            PaymentAttemptEntity payment = paymentRepository.findById(paymentId).orElseThrow();
-            assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
-            assertThat(payment.getFailureCode()).isEqualTo(402);
-            assertThat(payment.getFailureMessage()).isEqualTo("Payment declined.");
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
-                    .isEqualTo(OrderStatus.PENDING_PAYMENT);
-        });
-    }
-
-    @Test
     void shouldCancelPaymentThroughHttpAndPersistCancelledStatus() throws Exception {
         var account = persistAccount();
         UUID orderId = persistOrder(account.getCustomerId());
@@ -323,44 +272,6 @@ class PaymentAttemptControllerIntegrationTest extends PostgresContainer {
         assertThat(paymentRepository.findByOrderId(orderId)).hasSize(1);
         assertThat(orderRepository.findById(orderId).orElseThrow().getStatus())
                 .isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
-    }
-
-    @Test
-    void shouldAllowSucceededNotificationForBlockedCustomerWithExistingPayment() throws Exception {
-        var account = persistAccount();
-        UUID orderId = persistOrder(account.getCustomerId());
-        persistOrderItem(orderId, 2L);
-        when(stripeCheckoutService.createCheckoutSession(
-                new StripeCheckoutRequest(any(), new BigDecimal("246.00"), Currency.MXN)))
-                .thenReturn(new StripeCheckoutResponse(SESSION_ID, CHECKOUT_URL));
-
-        UUID paymentId = createPaymentThroughHttp(orderId, account, UUID.randomUUID().toString());
-        blockCustomerForOrder(orderId);
-        performSucceedPayment(orderId, paymentId, new PaymentSucceededRequest("blocked-customer-ref"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("SUCCEEDED"));
-
-        assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
-        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAID);
-    }
-
-    @Test
-    void shouldAllowFailedNotificationForBlockedCustomerWithExistingPayment() throws Exception {
-        var account = persistAccount();
-        UUID orderId = persistOrder(account.getCustomerId());
-        persistOrderItem(orderId, 2L);
-        when(stripeCheckoutService.createCheckoutSession(
-                new StripeCheckoutRequest(any(), new BigDecimal("246.00"), Currency.MXN)))
-                .thenReturn(new StripeCheckoutResponse(SESSION_ID, CHECKOUT_URL));
-
-        UUID paymentId = createPaymentThroughHttp(orderId, account, UUID.randomUUID().toString());
-        blockCustomerForOrder(orderId);
-        performFailedPayment(orderId, paymentId, new PaymentFailedRequest(402, "Declined"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("FAILED"));
-
-        assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.FAILED);
-        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
     }
 
     @Test
