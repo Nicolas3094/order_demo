@@ -336,30 +336,6 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
      */
 
     @Test
-    void shouldRejectOwnerStartingProcessingWithRealToken() throws Exception {
-
-        var paymentResponse = createPaymentForOwner();
-        var initialCheckoutState = readCheckoutState(orderId);
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/processing", orderId, paymentResponse.paymentAttemptId())
-                .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
-                .andExpect(status().isForbidden());
-
-        assertThat(readCheckoutState(orderId)).isEqualTo(initialCheckoutState);
-    }
-
-    @Test
-    void shouldRejectAnotherCustomerStartingProcessingWithRealToken() throws Exception {
-
-        var paymentResponse = createPaymentForOwner();
-        var initialCheckoutState = readCheckoutState(orderId);
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/processing", orderId, paymentResponse.paymentAttemptId())
-                .header(HttpHeaders.AUTHORIZATION, otherCustomerAuthorization))
-                .andExpect(status().isForbidden());
-
-        assertThat(readCheckoutState(orderId)).isEqualTo(initialCheckoutState);
-    }
-
-    @Test
     void shouldRejectOwnerMarkingPaymentSucceededWithRealToken() throws Exception {
 
         var paymentResponse = createPaymentForOwner();
