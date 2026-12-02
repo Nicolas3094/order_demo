@@ -453,22 +453,6 @@ class PaymentAttemptControllerIntegrationTest extends PostgresContainer {
         return mockMvc.perform(get(BASE_PATH + "/{paymentId}", orderId, UUID.randomUUID()));
     }
 
-    private ResultActions performFailedPayment(UUID orderId, UUID paymentId, PaymentFailedRequest request)
-            throws Exception {
-        return mockMvc.perform(
-                patch(BASE_PATH + "/{paymentId}/failed", orderId, paymentId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(request)));
-    }
-
-    private ResultActions performSucceedPayment(UUID orderId, UUID paymentId, PaymentSucceededRequest request)
-            throws Exception {
-        return mockMvc.perform(
-                patch(BASE_PATH + "/{paymentId}/succeeded", orderId, paymentId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(request)));
-    }
-
     private ResultActions performCancelPayment(UUID orderId, UUID paymentId)
             throws Exception {
         return mockMvc.perform(
