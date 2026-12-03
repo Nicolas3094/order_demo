@@ -1,0 +1,17 @@
+{
+  "id": "evt_test_expired",
+  "object": "event",
+  "api_version": "SDK_API_VERSION",
+  "type": "checkout.session.expired",
+  "data": {
+    "object": {
+      "id": "cs_test_expired",
+      "object": "checkout.session",
+      "status": "expired",
+      "payment_status": "unpaid",
+      "metadata": {
+        "paymentAttemptId": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    }
+  }
+}

@@ -1,10 +1,11 @@
 package com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks;
 
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.expiredCheckoutEvent;
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.signPayload;
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.succeededPaymentEvent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.*;
-import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.signPayload;
-import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.succeededPaymentEvent;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -13,6 +14,9 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -23,6 +27,7 @@ import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookPayloadException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookSignatureException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
@@ -33,6 +38,7 @@ import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAt
 @ExtendWith(MockitoExtension.class)
 class StripeWebhookServiceTest {
     private static final String WEBHOOK_SECRET = "whsec_test_webhook";
+    private static final String CHECKOUT_ID = "cs_test_expired";
     private static final String PROVIDER_REF = "pi_test_success";
     private static final BigDecimal PAYMENT_AMOUNT = new BigDecimal("246.00");
 
@@ -47,6 +53,10 @@ class StripeWebhookServiceTest {
 
     @InjectMocks
     private StripeWebhookService stripeWebhookService;
+
+    /*
+     * SUCCEEDED
+     */
 
     @Test
     void handleWebhookEvent_WhenSucceededPaymentMatchesStoredAttempt_ShouldMarkPaymentAsSucceeded() throws Exception {
@@ -193,7 +203,8 @@ class StripeWebhookServiceTest {
         Throwable webhookFailure = catchThrowable(
                 () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
 
-        assertThat(webhookFailure).isInstanceOf(NullPointerException.class);
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Webhook metadata must contain a paymentAttemptId.");
         verifyNoInteractions(paymentAttemptRepository, stripeAmountConverter, paymentAttemptTransitionService);
     }
 
@@ -209,7 +220,8 @@ class StripeWebhookServiceTest {
         Throwable webhookFailure = catchThrowable(
                 () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
 
-        assertThat(webhookFailure).isInstanceOf(PaymentNotFoundException.class);
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Webhook metadata must contain a paymentAttemptId.");
         verifyNoInteractions(paymentAttemptRepository, stripeAmountConverter, paymentAttemptTransitionService);
     }
 
@@ -225,7 +237,8 @@ class StripeWebhookServiceTest {
         Throwable webhookFailure = catchThrowable(
                 () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
 
-        assertThat(webhookFailure).isInstanceOf(IllegalArgumentException.class);
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Webhook paymentAttemptId must be a valid UUID.");
         verifyNoInteractions(paymentAttemptRepository, stripeAmountConverter, paymentAttemptTransitionService);
     }
 
@@ -330,6 +343,212 @@ class StripeWebhookServiceTest {
         verifyNoMoreInteractions(paymentAttemptTransitionService);
     }
 
+    /*
+     * EXPIRED
+     */
+
+    @Test
+    void handleWebhookEvent_WhenMatchingCheckoutExpires_ShouldDelegateLocalCancellation() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
+        var persistedPayment = createPaymentAttempt(paymentId, orderId, PaymentProvider.STRIPE);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+
+        verify(paymentAttemptTransitionService).markAsCancelled(orderId, paymentId);
+        verifyNoMoreInteractions(paymentAttemptTransitionService);
+        verifyNoInteractions(stripeAmountConverter);
+    }
+
+    @Test
+    void handleWebhookEvent_WhenExpirationIsRepeated_ShouldDelegateToIdempotentCancellation() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
+        var persistedPayment = createPaymentAttempt(paymentId, orderId, PaymentProvider.STRIPE);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+
+        verify(paymentAttemptTransitionService, times(2)).markAsCancelled(orderId, paymentId);
+        verifyNoInteractions(stripeAmountConverter);
+    }
+
+    @Test
+    void handleWebhookEvent_WhenExpiredCheckoutDoesNotMatchStoredId_ShouldRejectWithoutCancelling() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
+        var persistedPayment = createPaymentAttempt(paymentId, orderId, PaymentProvider.STRIPE);
+        paymentIntentData(webhookEvent).put("id", "cs_another_checkout");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Checkout session does not match the payment attempt.");
+        verifyNoInteractions(paymentAttemptTransitionService, stripeAmountConverter);
+    }
+
+    @Test
+    void handleWebhookEvent_WhenExpiredEventContainsPaymentIntent_ShouldRejectWithoutEffects() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
+        paymentIntentData(webhookEvent).put("object", "payment_intent");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(IllegalStateException.class)
+                .hasMessage("Expected a Session for checkout.session.expired.");
+        verifyNoInteractions(paymentAttemptRepository, stripeAmountConverter, paymentAttemptTransitionService);
+    }
+
+    @Test
+    void handleWebhookEvent_WhenExpiredEventCannotBeDeserialized_ShouldRejectWithoutEffects() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
+        webhookEvent.put("api_version", "2017-01-27");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(IllegalStateException.class)
+                .hasMessage("Stripe event data could not be deserialized.");
+        verifyNoInteractions(paymentAttemptRepository, stripeAmountConverter, paymentAttemptTransitionService);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = { " ", "\t" })
+    void handleWebhookEvent_WhenExpiredPaymentMetadataIsMissingOrBlank_ShouldRejectWithoutEffects(String metadataValue)
+            throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
+        ObjectNode metadata = (ObjectNode) webhookEvent.at("/data/object/metadata");
+        metadata.put("paymentAttemptId", metadataValue);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Webhook metadata must contain a paymentAttemptId.");
+        verifyNoInteractions(paymentAttemptRepository, stripeAmountConverter, paymentAttemptTransitionService);
+    }
+
+    @Test
+    void handleWebhookEvent_WhenExpiredSessionMetadataObjectIsAbsent_ShouldRejectWithoutEffects() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
+        paymentIntentData(webhookEvent).remove("metadata");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Webhook metadata must contain a paymentAttemptId.");
+        verifyNoInteractions(paymentAttemptRepository, stripeAmountConverter, paymentAttemptTransitionService);
+    }
+
+    @Test
+    void handleWebhookEvent_WhenExpiredPaymentMetadataIsInvalidUuid_ShouldRejectWithoutEffects() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
+        ObjectNode metadata = (ObjectNode) webhookEvent.at("/data/object/metadata");
+        metadata.put("paymentAttemptId", "invalid-uuid");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Webhook paymentAttemptId must be a valid UUID.");
+        verifyNoInteractions(paymentAttemptRepository, stripeAmountConverter, paymentAttemptTransitionService);
+    }
+
+    @Test
+    void handleWebhookEvent_WhenExpiredPaymentDoesNotExist_ShouldRejectWithoutEffects() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.empty());
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(PaymentNotFoundException.class);
+        verifyNoInteractions(paymentAttemptTransitionService, stripeAmountConverter);
+    }
+
+    @Test
+    void handleWebhookEvent_WhenExpiredPaymentBelongsToAnotherProvider_ShouldRejectWithoutEffects() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
+        var persistedPayment = createPaymentAttempt(paymentId, orderId, PaymentProvider.PAYPAL);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Payment attempt does not belong to Stripe.");
+        verifyNoInteractions(paymentAttemptTransitionService, stripeAmountConverter);
+    }
+
+    @Test
+    void handleWebhookEvent_WhenExpirationCancellationFails_ShouldPropagateFailure() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
+        var persistedPayment = createPaymentAttempt(paymentId, orderId, PaymentProvider.STRIPE);
+        var cancellationFailure = new InvalidPaymentStateException("Payment already succeeded.");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
+        when(paymentAttemptTransitionService.markAsCancelled(orderId, paymentId)).thenThrow(cancellationFailure);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isSameAs(cancellationFailure);
+        verify(paymentAttemptTransitionService).markAsCancelled(orderId, paymentId);
+        verifyNoInteractions(stripeAmountConverter);
+    }
+
     private ObjectNode paymentIntentData(ObjectNode webhookEvent) {
         return (ObjectNode) webhookEvent.at("/data/object");
     }
@@ -342,6 +561,8 @@ class StripeWebhookServiceTest {
                 .amount(PAYMENT_AMOUNT)
                 .currency(Currency.MXN)
                 .status(PaymentStatus.PROCESSING)
+                .providerCheckoutId(CHECKOUT_ID)
+                .checkoutUrl("https://checkout.stripe.test/local")
                 .idempotencyKey("checkout-key")
                 .build();
     }

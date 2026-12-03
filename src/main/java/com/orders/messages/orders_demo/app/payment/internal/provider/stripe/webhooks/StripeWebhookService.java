@@ -1,6 +1,6 @@
 package com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks;
 
-import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookPayloadException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookSignatureException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
@@ -16,7 +17,9 @@ import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.Stri
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.stripe.exception.SignatureVerificationException;
 import com.stripe.model.Event;
+import com.stripe.model.MetadataStore;
 import com.stripe.model.PaymentIntent;
+import com.stripe.model.checkout.Session;
 import com.stripe.net.Webhook;
 
 @Service
@@ -42,9 +45,21 @@ public class StripeWebhookService {
 
         switch (event.getType()) {
             case "payment_intent.succeeded" -> handleOnSuccess(event);
+            case "checkout.session.expired" -> handleOnExpire(event);
             default -> {
             }
         }
+    }
+
+    private void handleOnExpire(Event event) {
+        var session = obtainValidatedPaymentSession(event);
+        var persistedPayment = obtainValidatedPersistedPayment(session);
+
+        if (!session.getId().equals(persistedPayment.getProviderCheckoutId())) {
+            throw new InvalidPaymentStateException("Checkout session does not match the payment attempt.");
+        }
+
+        paymentAttemptTransitionService.markAsCancelled(persistedPayment.getOrderId(), persistedPayment.getId());
     }
 
     private void handleOnSuccess(Event event) {
@@ -69,16 +84,23 @@ public class StripeWebhookService {
                         paymentIntent.getId());
     }
 
-    private PaymentAttemptEntity obtainValidatedPersistedPayment(PaymentIntent paymentIntent) {
-        String paymentAttemptId = Objects.requireNonNull(paymentIntent.getMetadata().get("paymentAttemptId"));
+    private PaymentAttemptEntity obtainValidatedPersistedPayment(MetadataStore<?> metadataStore) {
 
-        if (paymentAttemptId.isBlank()) {
-            throw new PaymentNotFoundException();
+        String paymentAttemptId = Optional.ofNullable(metadataStore.getMetadata())
+                .map(metadata -> metadata.get("paymentAttemptId"))
+                .filter(value -> !value.isBlank())
+                .orElseThrow(
+                        () -> new InvalidWebhookPayloadException("Webhook metadata must contain a paymentAttemptId."));
+
+        UUID paymentId;
+        try {
+            paymentId = UUID.fromString(paymentAttemptId);
+        } catch (IllegalArgumentException exception) {
+            throw new InvalidWebhookPayloadException("Webhook paymentAttemptId must be a valid UUID.");
         }
 
-        UUID paymentId = UUID.fromString(paymentAttemptId);
-
-        var persistedPayment = paymentAttemptRepository.findById(paymentId).orElseThrow(PaymentNotFoundException::new);
+        var persistedPayment = paymentAttemptRepository.findById(paymentId)
+                .orElseThrow(PaymentNotFoundException::new);
 
         if (persistedPayment.getProvider() != PaymentProvider.STRIPE) {
             throw new InvalidPaymentStateException("Payment attempt does not belong to Stripe.");
@@ -87,23 +109,34 @@ public class StripeWebhookService {
         return persistedPayment;
     }
 
-    private PaymentIntent obtainValidatedPaymentIntent(Event event) {
-        var intent = event.getDataObjectDeserializer().getObject().orElseThrow(
-                () -> new IllegalStateException("Stripe event data could not be deserialized."));
-
-        if (!(intent instanceof PaymentIntent paymentIntent)) {
-            throw new IllegalStateException("Expected a PaymentIntent for payment_intent.succeeded.");
-        }
-
-        return paymentIntent;
-
-    }
-
     private Event obtainValidatedEvent(String payload, String sigHeader) {
         try {
             return Webhook.constructEvent(payload, sigHeader, stripeProperties.webhookSecret());
         } catch (SignatureVerificationException e) {
             throw new InvalidWebhookSignatureException();
         }
+    }
+
+    private static PaymentIntent obtainValidatedPaymentIntent(Event event) {
+        var intent = event.getDataObjectDeserializer().getObject().orElseThrow(
+                () -> new IllegalStateException("Stripe event data could not be deserialized."));
+
+        if (!(intent instanceof PaymentIntent paymentIntent)) {
+            throw new IllegalStateException("Expected a PaymentIntent for " + event.getType() + ".");
+        }
+
+        return paymentIntent;
+
+    }
+
+    private static Session obtainValidatedPaymentSession(Event event) {
+        var intent = event.getDataObjectDeserializer().getObject().orElseThrow(
+                () -> new IllegalStateException("Stripe event data could not be deserialized."));
+
+        if (!(intent instanceof Session session)) {
+            throw new IllegalStateException("Expected a Session for " + event.getType() + ".");
+        }
+
+        return session;
     }
 }

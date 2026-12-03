@@ -1,12 +1,13 @@
 package com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks;
 
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.expiredCheckoutEvent;
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.signPayload;
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.succeededPaymentEvent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.signPayload;
-import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.succeededPaymentEvent;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -16,12 +17,15 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -36,6 +40,7 @@ import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
+import com.orders.messages.orders_demo.app.payment.internal.checkout.PaymentCheckoutStateService;
 import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
@@ -46,6 +51,7 @@ import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 @AutoConfigureMockMvc
 class StripeWebhookControllerIntegrationTest extends PostgresContainer {
     private static final String WEBHOOK_SECRET = "whsec_integration_test";
+    private static final String CHECKOUT_ID = "cs_test_expired";
     private static final String PROVIDER_REF = "pi_test_success";
 
     private static final String WEBHOOK_PATH = "/api/v1/webhooks/stripe";
@@ -56,6 +62,8 @@ class StripeWebhookControllerIntegrationTest extends PostgresContainer {
     private PaymentAttemptCreationService paymentAttemptCreationService;
     @Autowired
     private PaymentAttemptTransitionService paymentAttemptTransitionService;
+    @Autowired
+    private PaymentCheckoutStateService paymentCheckoutStateService;
     @Autowired
     private PaymentAttemptRepository paymentAttemptRepository;
     @Autowired
@@ -276,6 +284,141 @@ class StripeWebhookControllerIntegrationTest extends PostgresContainer {
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("Stripe-Signature", signatureHeader)
                 .content(payload));
+    }
+
+    @Test
+    void shouldAcceptSignedExpirationWithoutBearerTokenAndPersistCancellation() throws Exception {
+        associateCheckout();
+        String payload = expiredCheckoutEvent(paymentId, CHECKOUT_ID).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+
+        var webhookResult = performWebhook(payload, signatureHeader);
+
+        webhookResult.andExpect(status().isOk()).andExpect(content().string(""));
+        assertExpiredCheckoutCancelled();
+    }
+
+    @Test
+    void shouldAcknowledgeRepeatedExpirationWith200WithoutRepeatingEffects() throws Exception {
+        associateCheckout();
+        String payload = expiredCheckoutEvent(paymentId, CHECKOUT_ID).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        performWebhook(payload, signatureHeader).andExpect(status().isOk());
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        var webhookResult = performWebhook(payload, signatureHeader);
+
+        webhookResult.andExpect(status().isOk()).andExpect(content().string(""));
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+        assertExpiredCheckoutCancelled();
+    }
+
+    @Test
+    void shouldRejectAnotherCheckoutExpirationWith409WithoutChangingCheckout() throws Exception {
+        associateCheckout();
+        String payload = expiredCheckoutEvent(paymentId, "cs_another_checkout").toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        var webhookResult = performWebhook(payload, signatureHeader);
+
+        webhookResult.andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.message").value("Checkout session does not match the payment attempt."));
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @Test
+    void shouldRejectExpirationOfPaidAttemptWith409WithoutChangingCheckout() throws Exception {
+        associateCheckout();
+        String payload = expiredCheckoutEvent(paymentId, CHECKOUT_ID).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, PROVIDER_REF);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        var webhookResult = performWebhook(payload, signatureHeader);
+
+        webhookResult.andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409));
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = " ")
+    void shouldRejectExpiredSessionWithIncompleteMetadataWith400WithoutChangingCheckout(String metadataValue) throws Exception {
+        associateCheckout();
+        var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
+        ObjectNode metadata = (ObjectNode) webhookEvent.at("/data/object/metadata");
+        metadata.put("paymentAttemptId", metadataValue);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        var webhookResult = performWebhook(payload, signatureHeader);
+
+        webhookResult.andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").value("Webhook metadata must contain a paymentAttemptId."));
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @Test
+    void shouldRejectExpiredSessionWithInvalidUuidWith400WithoutChangingCheckout() throws Exception {
+        associateCheckout();
+        var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
+        ObjectNode metadata = (ObjectNode) webhookEvent.at("/data/object/metadata");
+        metadata.put("paymentAttemptId", "invalid-uuid");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        var webhookResult = performWebhook(payload, signatureHeader);
+
+        webhookResult.andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").value("Webhook paymentAttemptId must be a valid UUID."));
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @Test
+    void shouldRejectSuccessWithoutMetadataWith400WithoutChangingCheckout() throws Exception {
+        var webhookEvent = succeededPaymentEvent(paymentId);
+        paymentIntentData(webhookEvent).remove("metadata");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        var webhookResult = performWebhook(payload, signatureHeader);
+
+        webhookResult.andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Webhook metadata must contain a paymentAttemptId."));
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    private void associateCheckout() {
+        paymentCheckoutStateService.associateCheckout(orderId, paymentId, PaymentProvider.STRIPE,
+                CHECKOUT_ID, "https://checkout.stripe.test/local");
+    }
+
+    private void assertExpiredCheckoutCancelled() {
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            entityManager.clear();
+            var payment = paymentAttemptRepository.findById(paymentId).orElseThrow();
+            var order = orderRepository.findById(orderId).orElseThrow();
+            assertThat(payment.getStatus()).isEqualTo(PaymentStatus.CANCELLED);
+            assertThat(payment.getProviderCheckoutId()).isEqualTo(CHECKOUT_ID);
+            assertThat(payment.getProviderRef()).isNull();
+            assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(order.getAmountTotal()).isEqualByComparingTo("246.00");
+            assertThat(order.getItems()).hasSize(1);
+            assertThat(order.getItems().getFirst().getQuantity()).isEqualTo(2L);
+            assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(10L);
+            assertThat(paymentAttemptRepository.findByOrderId(orderId)).hasSize(1);
+        });
     }
 
     private UUID createProcessingPayment() {

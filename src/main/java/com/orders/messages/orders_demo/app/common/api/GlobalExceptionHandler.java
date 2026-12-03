@@ -32,6 +32,7 @@ import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrde
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderItemNotFoundException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookPayloadException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookSignatureException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
@@ -51,24 +52,62 @@ import jakarta.servlet.http.HttpServletRequest;
 public class GlobalExceptionHandler {
 
     @ExceptionHandler({
+            InvalidWebhookPayloadException.class,
             MissingRequestHeaderException.class,
-            HttpMessageNotReadableException.class
+            HttpMessageNotReadableException.class,
+            InvalidWebhookSignatureException.class,
+            InvalidEmailVerificationTokenException.class,
+            InvalidPasswordResetTokenException.class,
+            InvalidPasswordChangeException.class,
+            MethodArgumentTypeMismatchException.class
     })
-    public ResponseEntity<ErrorResponse> handleMalformedRequest(
-            RuntimeException exception, HttpServletRequest request) {
+    public ResponseEntity<ErrorResponse> handleBadRequestExceptions(
+            Exception exception, HttpServletRequest request) {
         return handleBadRequest(exception, request);
     }
 
-    @ExceptionHandler(InvalidWebhookSignatureException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidWebhookSignatureException(
-            InvalidWebhookSignatureException exception, HttpServletRequest request) {
-        return handleBadRequest(exception, request);
+    @ExceptionHandler({
+            EmailNotFoundException.class,
+            ProductNotFoundException.class,
+            PaymentNotFoundException.class,
+            OrderItemNotFoundException.class,
+            OrderNotFoundException.class,
+            CustomerNotFoundException.class
+    })
+    public ResponseEntity<ErrorResponse> handleNotFoundExceptions(
+            RuntimeException exception, HttpServletRequest request) {
+        return handleNotFound(exception, request);
+    }
+
+    @ExceptionHandler({
+            EmailAlreadyRegisteredException.class,
+            CustomerStateException.class,
+            InvalidProductException.class,
+            InvalidOrderItemStateException.class,
+            InvalidPaymentStateException.class,
+            InvalidOrderStateException.class
+    })
+    public ResponseEntity<ErrorResponse> handleInvalidExceptions(
+            RuntimeException exception, HttpServletRequest request) {
+        return handleInvalid(exception, request);
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ErrorResponse> handleForbiddenExceptions(
+            RuntimeException e, HttpServletRequest request) {
+        return handleForbidden(e, request);
     }
 
     @ExceptionHandler(PaymentProviderException.class)
-    public ResponseEntity<ErrorResponse> handlePaymentProviderException(
-            PaymentProviderException exception, HttpServletRequest request) {
+    public ResponseEntity<ErrorResponse> handleBadGatewayExceptions(
+            RuntimeException exception, HttpServletRequest request) {
         return handleBadGatewayException(exception, request);
+    }
+
+    @ExceptionHandler(InvalidCredentialsException.class)
+    public ResponseEntity<ErrorResponse> handleUnauthorizedExceptions(
+            RuntimeException e, HttpServletRequest request) {
+        return handleUnauthorized(e, request);
     }
 
     @ExceptionHandler(AuthRateLimitExceededException.class)
@@ -79,150 +118,6 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header(HttpHeaders.RETRY_AFTER, Long.toString(exception.getRetryAfterSeconds()))
                 .body(errorResponse);
-    }
-
-    @ExceptionHandler(InvalidEmailVerificationTokenException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidEmailVerificationToken(
-            InvalidEmailVerificationTokenException exception, HttpServletRequest request) {
-        return handleBadRequest(exception, request);
-    }
-
-    @ExceptionHandler(InvalidPasswordResetTokenException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidPasswordResetToken(
-            InvalidPasswordResetTokenException exception, HttpServletRequest request) {
-        return handleBadRequest(exception, request);
-    }
-
-    @ExceptionHandler(InvalidPasswordChangeException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidPasswordChange(
-            InvalidPasswordChangeException exception, HttpServletRequest request) {
-        return handleBadRequest(exception, request);
-    }
-
-    @ExceptionHandler(AccessDeniedException.class)
-    public ResponseEntity<ErrorResponse> handleAccessDeniedException(
-            AccessDeniedException e, HttpServletRequest request) {
-        return handleForbidden(e, request);
-    }
-
-    /**
-     * Handles requests for non-existing customers.
-     *
-     * @param e       the thrown {@link InvalidCredentialsException}.
-     * @param request the current HTTP request.
-     * @return a {@code 401 Unauthorized} response containing the standardized error
-     *         payload.
-     */
-    @ExceptionHandler(InvalidCredentialsException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidCredentials(
-            InvalidCredentialsException e, HttpServletRequest request) {
-        return handleUnauthorized(e, request);
-    }
-
-    /**
-     * Handles requests for non-existing customers.
-     *
-     * @param e       the thrown {@link CustomerNotFoundException}.
-     * @param request the current HTTP request.
-     * @return a {@code 404 Not Found} response containing the standardized error
-     *         payload.
-     */
-    @ExceptionHandler(CustomerNotFoundException.class)
-    public ResponseEntity<ErrorResponse> handleCustomerNotFound(
-            CustomerNotFoundException e, HttpServletRequest request) {
-        return handleNotFound(e, request);
-    }
-
-    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
-    public ResponseEntity<ErrorResponse> handleMethodArgumentTypeMismatchException(
-            MethodArgumentTypeMismatchException e, HttpServletRequest request) {
-        return handleBadRequest(e, request);
-    }
-
-    /**
-     * Handles requests for non-existing orders.
-     *
-     * @param e       the thrown {@link OrderNotFoundException}.
-     * @param request the current HTTP request.
-     * @return a {@code 404 Not Found} response containing the standardized error
-     *         payload.
-     */
-    @ExceptionHandler(OrderNotFoundException.class)
-    public ResponseEntity<ErrorResponse> handleOrderNotFound(
-            OrderNotFoundException e, HttpServletRequest request) {
-        return handleNotFound(e, request);
-    }
-
-    /**
-     * Handles requests for non-existing order items
-     *
-     * @param e       the thrown {@link OrderItemNotFoundException}.
-     * @param request the current HTTP request.
-     * @return a {@code 404 Not Found} response containing the standardized error
-     *         payload.
-     */
-    @ExceptionHandler(OrderItemNotFoundException.class)
-    public ResponseEntity<ErrorResponse> handleOrderNotFound(
-            OrderItemNotFoundException e, HttpServletRequest request) {
-        return handleNotFound(e, request);
-    }
-
-    /**
-     * Handles generic requests for invalid order states.
-     *
-     * @param e       the thrown {@link InvalidOrderStateException}.
-     * @param request the current HTTP request.
-     * @return a {@code 409 Conflict} response containing the standardized error
-     *         payload.
-     */
-    @ExceptionHandler(InvalidOrderStateException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidOrderState(
-            InvalidOrderStateException e, HttpServletRequest request) {
-        return handleInvalid(e, request);
-    }
-
-    /**
-     * Handles Paytment Not Found Exception.
-     *
-     * @param e       the thrown {@link PaymentNotFoundException}.
-     * @param request the current HTTP request.
-     * @return a {@code 409 Conflict} response containing the standardized error
-     *         payload.
-     */
-    @ExceptionHandler(PaymentNotFoundException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidInvalidPaymentState(
-            PaymentNotFoundException e, HttpServletRequest request) {
-        return handleNotFound(e, request);
-    }
-
-    @ExceptionHandler(ProductNotFoundException.class)
-    public ResponseEntity<ErrorResponse> handleProductNotFoundException(
-            ProductNotFoundException e, HttpServletRequest request) {
-        return handleNotFound(e, request);
-    }
-
-    @ExceptionHandler(EmailNotFoundException.class)
-    public ResponseEntity<ErrorResponse> handleEmailNotFoundException(
-            EmailNotFoundException e, HttpServletRequest request) {
-        return handleNotFound(e, request);
-    }
-
-    @ExceptionHandler(InvalidPaymentStateException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidInvalidPaymentState(
-            InvalidPaymentStateException e, HttpServletRequest request) {
-        return handleInvalid(e, request);
-    }
-
-    @ExceptionHandler(InvalidOrderItemStateException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidOrderItemStateException(
-            InvalidOrderItemStateException e, HttpServletRequest request) {
-        return handleInvalid(e, request);
-    }
-
-    @ExceptionHandler(InvalidProductException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidProductException(
-            InvalidProductException e, HttpServletRequest request) {
-        return handleInvalid(e, request);
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
@@ -241,33 +136,6 @@ public class GlobalExceptionHandler {
         }
 
         return handleUnexpectedException(e, request);
-    }
-
-    /**
-     * Handles generic requests for invalid customer states.
-     *
-     * @param e       the thrown {@link CustomerStateException}.
-     * @param request the current HTTP request.
-     * @return a {@code 409 Conflict} response containing the standardized error
-     *         payload.
-     */
-    @ExceptionHandler(CustomerStateException.class)
-    public ResponseEntity<ErrorResponse> handleInvalidCustomertate(
-            CustomerStateException e, HttpServletRequest request) {
-        return handleInvalid(e, request);
-    }
-
-    /**
-     * Returns 409 Conflict when an email is already registered.
-     *
-     * @param e       the registration conflict
-     * @param request the current HTTP request
-     * @return the standardized error response
-     */
-    @ExceptionHandler(EmailAlreadyRegisteredException.class)
-    public ResponseEntity<ErrorResponse> handleEmailAlreadyRegistered(
-            EmailAlreadyRegisteredException e, HttpServletRequest request) {
-        return handleInvalid(e, request);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -373,7 +241,7 @@ public class GlobalExceptionHandler {
      * @return a {@code 400 Bad request} response containing the standardized error
      *         payload.
      */
-    private static ResponseEntity<ErrorResponse> handleBadRequest(RuntimeException e, HttpServletRequest request) {
+    private static ResponseEntity<ErrorResponse> handleBadRequest(Exception e, HttpServletRequest request) {
         ErrorResponse response = new ErrorResponse(
                 Instant.now(),
                 HttpStatus.BAD_REQUEST.value(),

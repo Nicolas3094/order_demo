@@ -40,6 +40,18 @@ public final class StripeWebhookFixtures {
         return webhookEvent;
     }
 
+    /** Returns a fresh expired-session event associated with the requested local attempt and checkout. */
+    public static ObjectNode expiredCheckoutEvent(UUID paymentId, String checkoutId) throws IOException {
+        String payload = readWebhookPayload("checkout-session-expired.json");
+        ObjectNode webhookEvent = (ObjectNode) OBJECT_MAPPER.readTree(payload);
+        webhookEvent.put("api_version", Stripe.API_VERSION);
+        ObjectNode checkoutSession = (ObjectNode) webhookEvent.at("/data/object");
+        checkoutSession.put("id", checkoutId);
+        ObjectNode metadata = (ObjectNode) checkoutSession.get("metadata");
+        metadata.put("paymentAttemptId", paymentId.toString());
+        return webhookEvent;
+    }
+
     public static String signPayload(String payload, String webhookSecret) throws GeneralSecurityException {
         return signPayload(payload, webhookSecret, Instant.now().getEpochSecond());
     }
