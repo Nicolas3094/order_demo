@@ -32,12 +32,16 @@ import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAt
  * This helps recover payment results when a webhook has not arrived.
  * The job only checks existing payments; it does not create charges.
  *
- * <p>By default, it checks attempts with no updates for at least 15 minutes, in batches
+ * <p>
+ * By default, it checks attempts with no updates for at least 15 minutes, in batches
  * of 100. This does not mean the payment has expired. The first run starts after
- * 60 seconds, and each new run starts 60 seconds after the previous one finishes.</p>
+ * 60 seconds, and each new run starts 60 seconds after the previous one finishes.
+ * </p>
  *
- * <p>Database reads and updates use separate short transactions. Calls to the provider
- * run outside these transactions. If one payment fails, the job continues with the others.</p>
+ * <p>
+ * Database reads and updates use separate short transactions. Calls to the provider
+ * run outside these transactions. If one payment fails, the job continues with the others.
+ * </p>
  */
 @Component
 public class PaymentReconciliationJob {
@@ -61,14 +65,15 @@ public class PaymentReconciliationJob {
      * Both use {@code REQUIRES_NEW}: they open their own transaction and temporarily
      * suspend an existing one. The read transaction is marked read-only.
      *
-     * @param paymentRepository finds payments that need checking and reads their data
+     * @param paymentRepository               finds payments that need checking and reads their data
      * @param paymentAttemptTransitionService updates payment, order and stock together
-     * @param providerGateway finds the provider gateway; the job skips the run if none exists
-     * @param transactionManager manages database transactions
-     * @param clock provides the current time
-     * @param processingTimeout minimum time without updates; property
-     *                          {@code payments.reconciliation.processing-timeout}, default {@code PT15M}
-     * @param batchSize query limit; property {@code payments.reconciliation.batch-size}, default 100
+     * @param providerGateway                 finds the provider gateway; the job skips the run if none exists
+     * @param transactionManager              manages database transactions
+     * @param clock                           provides the current time
+     * @param processingTimeout               minimum time without updates; property
+     *                                        {@code payments.reconciliation.processing-timeout}, default {@code PT15M}
+     * @param batchSize                       query limit; property {@code payments.reconciliation.batch-size}, default
+     *                                        100
      * @throws IllegalArgumentException if the timeout or batch size is zero or negative
      */
     public PaymentReconciliationJob(PaymentAttemptRepository paymentRepository,
@@ -101,21 +106,29 @@ public class PaymentReconciliationJob {
      * Checks processing payments whose last update is at least {@code processingTimeout} old.
      * The time limit is calculated once at the start of each run.
      *
-     * <p>Payments are read in batches ordered by UUID. A null cursor starts the first batch.
+     * <p>
+     * Payments are read in batches ordered by UUID. A null cursor starts the first batch.
      * Each next query reads IDs greater than the last ID from the previous batch.
-     * The loop stops when a query returns an empty list. UUID order is not date order.</p>
+     * The loop stops when a query returns an empty list. UUID order is not date order.
+     * </p>
      *
-     * <p>The cursor moves forward even when a payment fails or remains pending.
+     * <p>
+     * The cursor moves forward even when a payment fails or remains pending.
      * These payments can be checked again on the next run. Unknown or incomplete results
-     * leave the payment and reserved stock unchanged.</p>
+     * leave the payment and reserved stock unchanged.
+     * </p>
      *
-     * <p>{@code NOT_SUPPORTED} temporarily suspends any caller transaction. The read and
+     * <p>
+     * {@code NOT_SUPPORTED} temporarily suspends any caller transaction. The read and
      * update blocks open their own transactions. This does not block other job runs or
-     * webhooks; state checks and {@code @Version} protect against conflicting updates.</p>
+     * webhooks; state checks and {@code @Version} protect against conflicting updates.
+     * </p>
      *
-     * <p>{@code payments.reconciliation.initial-delay} controls the wait before the first run.
+     * <p>
+     * {@code payments.reconciliation.initial-delay} controls the wait before the first run.
      * {@code payments.reconciliation.fixed-delay} controls the wait after each run finishes.
-     * Both default to 60000 milliseconds.</p>
+     * Both default to 60000 milliseconds.
+     * </p>
      */
     @Scheduled(fixedDelayString = "${payments.reconciliation.fixed-delay:60000}", initialDelayString = "${payments.reconciliation.initial-delay:60000}")
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -159,21 +172,24 @@ public class PaymentReconciliationJob {
      * The read transaction ends before the provider call. Payments that no longer exist,
      * are no longer processing, or have a newer update are skipped.
      *
-     * <p>Before saving, a new transaction reads the payment again. If a webhook or another
+     * <p>
+     * Before saving, a new transaction reads the payment again. If a webhook or another
      * operation already changed its state, the job skips it. Otherwise, the transition
      * service updates the payment, order and stock in this same transaction.
-     * If an update fails, these local changes roll back together.</p>
+     * If an update fails, these local changes roll back together.
+     * </p>
      *
      * @param paymentId payment to check
-     * @param deadline latest update time allowed for this run, including this exact time
-     * @param gateway checks the provider outside database transactions
+     * @param deadline  latest update time allowed for this run, including this exact time
+     * @param gateway   checks the provider outside database transactions
      * @throws RuntimeException if checking or updating fails; the caller logs the error and continues
      */
     private void reconcilePayment(UUID paymentId, Instant deadline, PaymentProviderGateway gateway) {
         PaymentAttemptEntity paymentSnapshot = readTransaction
                 .execute(status -> paymentRepository.findById(paymentId).orElse(null));
 
-        if (paymentSnapshot == null || paymentSnapshot.getStatus() != PaymentStatus.PROCESSING
+        if (paymentSnapshot == null
+                || paymentSnapshot.getStatus() != PaymentStatus.PROCESSING
                 || paymentSnapshot.getUpdatedAt().isAfter(deadline)) {
             return;
         }
@@ -218,8 +234,10 @@ public class PaymentReconciliationJob {
      * Failure needs a code from 400 to 599 and a message with 1 to 500 characters that is not blank.
      * Cancellation needs no extra details; the gateway must already have confirmed it.
      *
-     * <p>This method checks the result's required fields. The gateway checks the provider's
-     * amount and currency. The transition service checks whether the local state can change.</p>
+     * <p>
+     * This method checks the result's required fields. The gateway checks the provider's
+     * amount and currency. The transition service checks whether the local state can change.
+     * </p>
      *
      * @param providerResult provider response, which may be null
      * @return true for a complete success, failure or cancellation result;
