@@ -156,6 +156,10 @@ public class PaymentAttemptTransitionService {
     public PaymentAttemptResponse markAsCancelled(UUID orderId, UUID paymentId) {
         PaymentAttemptEntity paymentAttempt = findPaymentAttempt(orderId, paymentId);
 
+        if (PaymentStatus.CANCELLED == paymentAttempt.getStatus()) {
+            return PaymentAttemptMapper.toResponse(paymentAttempt);
+        }
+
         paymentAttempt.cancel();
 
         increaseStock(orderId);
@@ -181,7 +185,7 @@ public class PaymentAttemptTransitionService {
     private PaymentAttemptResponse markAsSucceededInTransaction(UUID orderId, UUID paymentId, String providerRef) {
         PaymentAttemptEntity payment = findPaymentAttempt(orderId, paymentId);
 
-        if (PaymentStatus.SUCCEEDED.equals(payment.getStatus())) {
+        if (PaymentStatus.SUCCEEDED == payment.getStatus()) {
 
             if (providerRef.equals(payment.getProviderRef())) {
                 return PaymentAttemptMapper.toResponse(payment);

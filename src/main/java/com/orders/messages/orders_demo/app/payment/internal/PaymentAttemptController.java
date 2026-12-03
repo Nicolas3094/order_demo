@@ -20,7 +20,7 @@ import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
-import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
+import com.orders.messages.orders_demo.app.payment.internal.cancellation.PaymentCancellationService;
 
 import jakarta.validation.Valid;
 
@@ -31,17 +31,17 @@ public class PaymentAttemptController {
     private final PaymentAttemptService paymentAttemptService;
     private final OrderInternalApi orderInternalApi;
     private final CustomerAccessPolicy customerAccessPolicy;
-    private final PaymentAttemptTransitionService paymentAttemptTransitionService;
+    private final PaymentCancellationService paymentCancellationService;
 
     public PaymentAttemptController(
             PaymentAttemptService paymentAttemptService,
             OrderInternalApi orderInternalApi,
             CustomerAccessPolicy customerAccessPolicy,
-            PaymentAttemptTransitionService paymentAttemptTransitionService) {
+            PaymentCancellationService paymentCancellationService) {
         this.paymentAttemptService = paymentAttemptService;
         this.orderInternalApi = orderInternalApi;
         this.customerAccessPolicy = customerAccessPolicy;
-        this.paymentAttemptTransitionService = paymentAttemptTransitionService;
+        this.paymentCancellationService = paymentCancellationService;
     }
 
     @GetMapping
@@ -92,7 +92,7 @@ public class PaymentAttemptController {
 
         customerAccessPolicy.requireOwnerOrAdmin(authenticatedUser, orderResponse.customerId());
 
-        return ResponseEntity.ok(paymentAttemptTransitionService.markAsCancelled(orderId, paymentId));
+        return ResponseEntity.ok(paymentCancellationService.cancelPayment(orderId, paymentId));
     }
 
 }

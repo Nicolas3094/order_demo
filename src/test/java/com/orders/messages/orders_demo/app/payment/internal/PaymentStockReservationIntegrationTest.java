@@ -31,7 +31,6 @@ import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
-import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
@@ -346,17 +345,15 @@ class PaymentStockReservationIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    void shouldRejectRepeatedCancellationWithoutReleasingReservedStockTwice() {
+    void shouldDoNothingOnRepeatedCancellationWithoutReleasingReservedStockTwice() {
         UUID productId = persistProduct("SKU-REPEATED-CANCELLATION", 5L);
         UUID orderId = persistOrder("SKU-REPEATED-CANCELLATION", 2L);
-        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(orderId,
-                createPaymentRequest());
+        var createdPaymentResponse = paymentAttemptCreationService.createPaymentAttempt(
+                orderId, createPaymentRequest());
         UUID paymentId = createdPaymentResponse.id();
-        paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
 
-        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsCancelled(orderId, paymentId))
-                .isInstanceOf(InvalidPaymentStateException.class)
-                .hasMessage("Only created or processing payments can be cancelled.");
+        paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
+        paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
 
         assertThat(readAvailableStock(productId)).isEqualTo(5L);
         assertThat(paymentRepository.findById(paymentId).orElseThrow().getStatus()).isEqualTo(PaymentStatus.CANCELLED);

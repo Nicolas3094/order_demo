@@ -42,6 +42,7 @@ import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFou
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
+import com.orders.messages.orders_demo.app.payment.internal.cancellation.PaymentCancellationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
@@ -66,6 +67,8 @@ public class PaymentAttemptControllerTest {
     private OrderInternalApi orderInternalApi;
     @MockitoBean
     private StripeCheckoutService stripeCheckoutService;
+    @MockitoBean
+    private PaymentCancellationService paymentCancellationService;
 
     private UUID orderId;
     private UUID paymentId;
@@ -257,7 +260,7 @@ public class PaymentAttemptControllerTest {
     public void markPaymentAsCancelled_ShouldReturn200() throws Exception {
         PaymentAttemptResponse paymentAttempt = createPaymentAttemptWithStatus(paymentId, orderId,
                 PaymentStatus.CANCELLED);
-        when(paymentAttemptTransitionService.markAsCancelled(orderId, paymentId)).thenReturn(paymentAttempt);
+        when(paymentCancellationService.cancelPayment(orderId, paymentId)).thenReturn(paymentAttempt);
 
         mvc.perform(patch("/api/v1/orders/{orderId}/payments/{paymentId}/cancel", orderId, paymentId))
                 .andExpect(status().isOk())
@@ -266,7 +269,7 @@ public class PaymentAttemptControllerTest {
                 .andExpect(jsonPath("$.provider").value("NONE"))
                 .andExpect(jsonPath("$.idempotencyKey").value(DEFAULT_IDEMPOTENCY_KEY))
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
-        verify(paymentAttemptTransitionService).markAsCancelled(orderId, paymentId);
+        verify(paymentCancellationService).cancelPayment(orderId, paymentId);
     }
 
     private static PaymentCheckoutResponse createStripeCheckout(UUID paymentId) {

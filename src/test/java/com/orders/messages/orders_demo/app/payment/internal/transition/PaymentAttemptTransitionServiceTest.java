@@ -1,5 +1,6 @@
 package com.orders.messages.orders_demo.app.payment.internal.transition;
 
+import static org.assertj.core.api.Assertions.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -61,13 +62,10 @@ class PaymentAttemptTransitionServiceTest {
     private PaymentAttemptRepository paymentAttemptRepository;
     @Mock
     private OrderInternalApi orderInternalApi;
-
     @Mock
     private CustomerInternalApi customerInternalApi;
-
     @Mock
     private ProductInternalApi productInternalApi;
-
     @Mock
     private TransactionTemplate transactionTemplate;
     @Mock
@@ -91,6 +89,10 @@ class PaymentAttemptTransitionServiceTest {
         lenient().when(transactionTemplate.execute(any())).thenAnswer(this::executePaymentTransaction);
         lenient().when(clock.instant()).thenReturn(TEST_NOW);
     }
+
+    /*
+     * START PROCESSING
+     */
 
     @Test
     void startProcessing_WhenPaymentIsCreated_ShouldSaveProcessingPayment() {
@@ -189,6 +191,28 @@ class PaymentAttemptTransitionServiceTest {
         verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));
         verify(orderInternalApi, never()).getOrderDataForPayment(any(UUID.class));
     }
+
+    @ParameterizedTest
+    @ValueSource(longs = { 900, 901 })
+    void startProcessing_WhenPaymentDeadlineHasBeenReached_ShouldRejectBeforeChangingAnything(
+            long paymentAgeInSeconds) {
+        var createdPaymentAttempt = createPaymentAttemptWithStatusAndOrder(orderId, PaymentStatus.CREATED);
+        paymentId = createdPaymentAttempt.getId();
+        ReflectionTestUtils.setField(createdPaymentAttempt, "createdAt", TEST_NOW.minusSeconds(paymentAgeInSeconds));
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(createdPaymentAttempt));
+
+        var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
+                () -> paymentAttemptTransitionService.startProcessing(orderId, paymentId));
+
+        assertEquals("Expired payment attempts cannot start processing.", invalidPaymentStateException.getMessage());
+        assertEquals(PaymentStatus.CREATED, createdPaymentAttempt.getStatus());
+        verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));
+        verifyNoInteractions(orderInternalApi, productInternalApi, customerInternalApi);
+    }
+
+    /*
+     * MARK AS SUCCEEDED
+     */
 
     @Test
     public void markAsSucceeded_WhenProcessingPaymentIsFoundAndOrderCanAcceptPayments_ShouldCompleteOrderAndPaymentAndGetProviderRef() {
@@ -332,6 +356,150 @@ class PaymentAttemptTransitionServiceTest {
         verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));
         verifyNoInteractions(orderInternalApi, productInternalApi);
     }
+
+    @Test
+    void markAsSucceeded_WhenCommitConflictsWithIdenticalSuccess_ShouldReturnCommittedPayment() {
+        var committedPayment = createSucceededPaymentAttempt(DEFAULT_PROVIDER_REF);
+        var stalePaymentFailure = new ObjectOptimisticLockingFailureException(PaymentAttemptEntity.class,
+                committedPayment.getId());
+        doThrow(stalePaymentFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
+        when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
+
+        var recoveredSuccessResponse = paymentAttemptTransitionService.markAsSucceeded(orderId,
+                committedPayment.getId(),
+                DEFAULT_PROVIDER_REF);
+
+        assertEquals(committedPayment.getId(), recoveredSuccessResponse.id());
+        assertEquals(PaymentStatus.SUCCEEDED, recoveredSuccessResponse.status());
+        assertEquals(DEFAULT_PROVIDER_REF, recoveredSuccessResponse.providerRef());
+        verify(transactionTemplate, times(2)).execute(any());
+        verify(paymentAttemptRepository).findById(committedPayment.getId());
+        verifyNoMoreInteractions(paymentAttemptRepository);
+        verifyNoInteractions(orderInternalApi, productInternalApi);
+    }
+
+    @Test
+    void markAsSucceeded_WhenReferenceCheckObservesIdenticalCommittedSuccess_ShouldReturnCommittedPayment() {
+        var committedPayment = createSucceededPaymentAttempt(DEFAULT_PROVIDER_REF);
+        var concurrentReferenceFailure = new InvalidPaymentStateException(
+                "A successful payment has the same provider reference.");
+        doThrow(concurrentReferenceFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate)
+                .execute(any());
+        when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
+
+        var recoveredSuccessResponse = paymentAttemptTransitionService.markAsSucceeded(orderId,
+                committedPayment.getId(),
+                DEFAULT_PROVIDER_REF);
+
+        assertEquals(committedPayment.getId(), recoveredSuccessResponse.id());
+        assertEquals(DEFAULT_PROVIDER_REF, recoveredSuccessResponse.providerRef());
+        verify(transactionTemplate, times(2)).execute(any());
+        verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));
+        verifyNoInteractions(orderInternalApi, productInternalApi);
+    }
+
+    @Test
+    void markAsSucceeded_WhenCommittedReferenceDiffers_ShouldPropagateOriginalConflict() {
+        var committedPayment = createSucceededPaymentAttempt("another-reference");
+        var stalePaymentFailure = new OptimisticLockException("Stale payment");
+        doThrow(stalePaymentFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
+        when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
+
+        var actualFailure = assertThrows(OptimisticLockException.class,
+                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, committedPayment.getId(),
+                        DEFAULT_PROVIDER_REF));
+
+        assertSame(stalePaymentFailure, actualFailure);
+        verify(transactionTemplate, times(2)).execute(any());
+        verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));
+        verifyNoInteractions(orderInternalApi, productInternalApi);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PaymentStatus.class, mode = Mode.EXCLUDE, names = "SUCCEEDED")
+    void markAsSucceeded_WhenCommittedStateIsNotSucceeded_ShouldPropagateOriginalConflict(
+            PaymentStatus committedStatus) {
+        var committedPayment = createPaymentAttemptWithStatusAndOrder(orderId, committedStatus);
+        var stalePaymentFailure = new OptimisticLockException("Stale payment");
+        doThrow(stalePaymentFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
+        when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
+
+        var actualFailure = assertThrows(OptimisticLockException.class,
+                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, committedPayment.getId(),
+                        DEFAULT_PROVIDER_REF));
+
+        assertSame(stalePaymentFailure, actualFailure);
+        verifyNoInteractions(orderInternalApi, productInternalApi);
+    }
+
+    @Test
+    void markAsSucceeded_WhenPaymentIsMissingAfterConflict_ShouldPropagateOriginalConflict() {
+        paymentId = UUID.randomUUID();
+        var stalePaymentFailure = new OptimisticLockException("Stale payment");
+        doThrow(stalePaymentFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.empty());
+
+        var actualFailure = assertThrows(OptimisticLockException.class,
+                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF));
+
+        assertSame(stalePaymentFailure, actualFailure);
+        verifyNoInteractions(orderInternalApi, productInternalApi);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "uk_provider_provider_ref", "uk_idempotency_key" })
+    void markAsSucceeded_WhenCommitFailsForIntegrityConstraint_ShouldNotAttemptRecovery(String constraintName) {
+        var integrityFailure = createConstraintFailure(constraintName);
+        doThrow(integrityFailure).when(transactionTemplate).execute(any());
+        paymentId = UUID.randomUUID();
+
+        var actualFailure = assertThrows(DataIntegrityViolationException.class,
+                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF));
+
+        assertSame(integrityFailure, actualFailure);
+        verify(transactionTemplate).execute(any());
+        verifyNoInteractions(paymentAttemptRepository, orderInternalApi, productInternalApi);
+    }
+
+    @Test
+    void markAsSucceeded_WhenCallerOwnsFailedTransaction_ShouldNotRecoverInsideIt() {
+        var stalePaymentFailure = new OptimisticLockException("Stale payment");
+        doThrow(stalePaymentFailure).when(transactionTemplate).execute(any());
+        paymentId = UUID.randomUUID();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+
+        try {
+            var actualFailure = assertThrows(OptimisticLockException.class,
+                    () -> paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF));
+
+            assertSame(stalePaymentFailure, actualFailure);
+            verify(transactionTemplate).execute(any());
+            verifyNoInteractions(paymentAttemptRepository, orderInternalApi, productInternalApi);
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
+
+    @Test
+    void markAsSucceeded_WhenRecoveredPaymentBelongsToAnotherOrder_ShouldPropagateOriginalConflict() {
+        var anotherOrderPayment = PaymentAttemptEntity.builder().id(UUID.randomUUID()).orderId(UUID.randomUUID())
+                .status(PaymentStatus.SUCCEEDED).providerRef(DEFAULT_PROVIDER_REF).build();
+        var stalePaymentFailure = new OptimisticLockException("Stale payment");
+        doThrow(stalePaymentFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
+        when(paymentAttemptRepository.findById(anotherOrderPayment.getId()))
+                .thenReturn(Optional.of(anotherOrderPayment));
+
+        var actualFailure = assertThrows(OptimisticLockException.class,
+                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, anotherOrderPayment.getId(),
+                        DEFAULT_PROVIDER_REF));
+
+        assertSame(stalePaymentFailure, actualFailure);
+        verifyNoInteractions(orderInternalApi, productInternalApi);
+    }
+
+    /*
+     * MARK AS FAILED
+     */
 
     @Test
     void markAsFailed_WhenProcessingPaymentIsFound_ShouldSaveFailureAndRestoreStock() {
@@ -482,128 +650,6 @@ class PaymentAttemptTransitionServiceTest {
         verifyNoInteractions(orderInternalApi, productInternalApi);
     }
 
-    @ParameterizedTest
-    @EnumSource(value = PaymentStatus.class, names = { "CREATED", "PROCESSING" })
-    void markAsCancelled_WhenPaymentCanBeCancelled_ShouldSaveCancellationAndRestoreStock(PaymentStatus initialStatus) {
-        var originalPaymentAttempt = createPaymentAttemptWithStatusAndOrder(orderId, initialStatus);
-        paymentId = originalPaymentAttempt.getId();
-        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(originalPaymentAttempt));
-        when(orderInternalApi.getAllOrderItemsFromOrder(orderId))
-                .thenReturn(List.of(createOrderItemResponse("SKU-RESTORE", 2L)));
-        mockPaymentRepositorySave();
-
-        var cancelledPaymentResponse = paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
-
-        InOrder cancellationSequence = inOrder(productInternalApi, orderInternalApi, paymentAttemptRepository);
-        cancellationSequence.verify(productInternalApi).increaseProductStock("SKU-RESTORE", 2L);
-        cancellationSequence.verify(orderInternalApi).markAsPending(orderId);
-        cancellationSequence.verify(paymentAttemptRepository).save(originalPaymentAttempt);
-        assertEquals(paymentId, cancelledPaymentResponse.id());
-        assertEquals(PaymentStatus.CANCELLED, cancelledPaymentResponse.status());
-    }
-
-    @Test
-    void markAsCancelled_WhenPaymentIsNotFound_ShouldRejectWithoutRestoringStock() {
-        paymentId = UUID.randomUUID();
-        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.empty());
-
-        var paymentNotFoundException = assertThrows(PaymentNotFoundException.class,
-                () -> paymentAttemptTransitionService.markAsCancelled(orderId, paymentId));
-
-        assertEquals("Payment attempt not found.", paymentNotFoundException.getMessage());
-        verifyNoInteractions(orderInternalApi, productInternalApi);
-    }
-
-    @Test
-    void markAsCancelled_WhenPaymentBelongsToAnotherOrder_ShouldRejectWithoutRestoringStock() {
-        var processingPaymentAttempt = createPaymentAttemptWithStatusAndOrder(orderId, PaymentStatus.PROCESSING);
-        paymentId = processingPaymentAttempt.getId();
-        UUID otherOrderId = UUID.randomUUID();
-        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(processingPaymentAttempt));
-
-        var paymentNotFoundException = assertThrows(PaymentNotFoundException.class,
-                () -> paymentAttemptTransitionService.markAsCancelled(otherOrderId, paymentId));
-
-        assertEquals("Payment attempt not found.", paymentNotFoundException.getMessage());
-        verifyNoInteractions(orderInternalApi, productInternalApi);
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = PaymentStatus.class, mode = Mode.EXCLUDE, names = { "CREATED", "PROCESSING" })
-    void markAsCancelled_WhenStateCannotBeCancelled_ShouldRejectWithoutEffects(PaymentStatus initialStatus) {
-        var originalPaymentAttempt = createPaymentAttemptWithStatusAndOrder(orderId, initialStatus);
-        paymentId = originalPaymentAttempt.getId();
-        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(originalPaymentAttempt));
-
-        var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
-                () -> paymentAttemptTransitionService.markAsCancelled(orderId, paymentId));
-
-        assertEquals("Only created or processing payments can be cancelled.",
-                invalidPaymentStateException.getMessage());
-        assertEquals(initialStatus, originalPaymentAttempt.getStatus());
-        verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));
-        verifyNoInteractions(orderInternalApi, productInternalApi);
-    }
-
-    @Test
-    void markAsCancelled_WhenStockRestorationFails_ShouldPropagateWithoutReturningOrderToPending() {
-        var createdPaymentAttempt = createPaymentAttemptWithStatusAndOrder(orderId, PaymentStatus.CREATED);
-        paymentId = createdPaymentAttempt.getId();
-        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(createdPaymentAttempt));
-        when(orderInternalApi.getAllOrderItemsFromOrder(orderId))
-                .thenReturn(List.of(createOrderItemResponse("SKU-RESTORE", 2L)));
-        doThrow(new IllegalStateException("Stock restoration failed."))
-                .when(productInternalApi).increaseProductStock("SKU-RESTORE", 2L);
-
-        var stockRestorationException = assertThrows(IllegalStateException.class,
-                () -> paymentAttemptTransitionService.markAsCancelled(orderId, paymentId));
-
-        assertEquals("Stock restoration failed.", stockRestorationException.getMessage());
-        verify(orderInternalApi, never()).markAsPending(any(UUID.class));
-        verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));
-    }
-
-    @Test
-    void markAsSucceeded_WhenCommitConflictsWithIdenticalSuccess_ShouldReturnCommittedPayment() {
-        var committedPayment = createSucceededPaymentAttempt(DEFAULT_PROVIDER_REF);
-        var stalePaymentFailure = new ObjectOptimisticLockingFailureException(PaymentAttemptEntity.class,
-                committedPayment.getId());
-        doThrow(stalePaymentFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
-        when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
-
-        var recoveredSuccessResponse = paymentAttemptTransitionService.markAsSucceeded(orderId,
-                committedPayment.getId(),
-                DEFAULT_PROVIDER_REF);
-
-        assertEquals(committedPayment.getId(), recoveredSuccessResponse.id());
-        assertEquals(PaymentStatus.SUCCEEDED, recoveredSuccessResponse.status());
-        assertEquals(DEFAULT_PROVIDER_REF, recoveredSuccessResponse.providerRef());
-        verify(transactionTemplate, times(2)).execute(any());
-        verify(paymentAttemptRepository).findById(committedPayment.getId());
-        verifyNoMoreInteractions(paymentAttemptRepository);
-        verifyNoInteractions(orderInternalApi, productInternalApi);
-    }
-
-    @Test
-    void markAsSucceeded_WhenReferenceCheckObservesIdenticalCommittedSuccess_ShouldReturnCommittedPayment() {
-        var committedPayment = createSucceededPaymentAttempt(DEFAULT_PROVIDER_REF);
-        var concurrentReferenceFailure = new InvalidPaymentStateException(
-                "A successful payment has the same provider reference.");
-        doThrow(concurrentReferenceFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate)
-                .execute(any());
-        when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
-
-        var recoveredSuccessResponse = paymentAttemptTransitionService.markAsSucceeded(orderId,
-                committedPayment.getId(),
-                DEFAULT_PROVIDER_REF);
-
-        assertEquals(committedPayment.getId(), recoveredSuccessResponse.id());
-        assertEquals(DEFAULT_PROVIDER_REF, recoveredSuccessResponse.providerRef());
-        verify(transactionTemplate, times(2)).execute(any());
-        verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));
-        verifyNoInteractions(orderInternalApi, productInternalApi);
-    }
-
     @Test
     void markAsFailed_WhenCommitConflictsWithIdenticalFailure_ShouldReturnCommittedPaymentWithoutRestoringStock() {
         var committedPayment = createFailedPaymentAttempt(402, "Declined");
@@ -643,23 +689,6 @@ class PaymentAttemptTransitionServiceTest {
         verifyNoInteractions(orderInternalApi, productInternalApi);
     }
 
-    @Test
-    void markAsSucceeded_WhenCommittedReferenceDiffers_ShouldPropagateOriginalConflict() {
-        var committedPayment = createSucceededPaymentAttempt("another-reference");
-        var stalePaymentFailure = new OptimisticLockException("Stale payment");
-        doThrow(stalePaymentFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
-        when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
-
-        var actualFailure = assertThrows(OptimisticLockException.class,
-                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, committedPayment.getId(),
-                        DEFAULT_PROVIDER_REF));
-
-        assertSame(stalePaymentFailure, actualFailure);
-        verify(transactionTemplate, times(2)).execute(any());
-        verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));
-        verifyNoInteractions(orderInternalApi, productInternalApi);
-    }
-
     @ParameterizedTest
     @CsvSource({ "500, Declined", "402, Another failure", "500, Another failure" })
     void markAsFailed_WhenCommittedFailureDetailsDiffer_ShouldPropagateOriginalConflict(int notifiedCode,
@@ -680,23 +709,6 @@ class PaymentAttemptTransitionServiceTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = PaymentStatus.class, mode = Mode.EXCLUDE, names = "SUCCEEDED")
-    void markAsSucceeded_WhenCommittedStateIsNotSucceeded_ShouldPropagateOriginalConflict(
-            PaymentStatus committedStatus) {
-        var committedPayment = createPaymentAttemptWithStatusAndOrder(orderId, committedStatus);
-        var stalePaymentFailure = new OptimisticLockException("Stale payment");
-        doThrow(stalePaymentFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
-        when(paymentAttemptRepository.findById(committedPayment.getId())).thenReturn(Optional.of(committedPayment));
-
-        var actualFailure = assertThrows(OptimisticLockException.class,
-                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, committedPayment.getId(),
-                        DEFAULT_PROVIDER_REF));
-
-        assertSame(stalePaymentFailure, actualFailure);
-        verifyNoInteractions(orderInternalApi, productInternalApi);
-    }
-
-    @ParameterizedTest
     @EnumSource(value = PaymentStatus.class, mode = Mode.EXCLUDE, names = "FAILED")
     void markAsFailed_WhenCommittedStateIsNotFailed_ShouldPropagateOriginalConflict(PaymentStatus committedStatus) {
         var committedPayment = createPaymentAttemptWithStatusAndOrder(orderId, committedStatus);
@@ -711,87 +723,106 @@ class PaymentAttemptTransitionServiceTest {
         verifyNoInteractions(orderInternalApi, productInternalApi);
     }
 
-    @Test
-    void markAsSucceeded_WhenRecoveredPaymentBelongsToAnotherOrder_ShouldPropagateOriginalConflict() {
-        var anotherOrderPayment = PaymentAttemptEntity.builder().id(UUID.randomUUID()).orderId(UUID.randomUUID())
-                .status(PaymentStatus.SUCCEEDED).providerRef(DEFAULT_PROVIDER_REF).build();
-        var stalePaymentFailure = new OptimisticLockException("Stale payment");
-        doThrow(stalePaymentFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
-        when(paymentAttemptRepository.findById(anotherOrderPayment.getId()))
-                .thenReturn(Optional.of(anotherOrderPayment));
+    /*
+     * MARK AS CANCELLED
+     */
 
-        var actualFailure = assertThrows(OptimisticLockException.class,
-                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, anotherOrderPayment.getId(),
-                        DEFAULT_PROVIDER_REF));
+    @ParameterizedTest
+    @EnumSource(value = PaymentStatus.class, names = { "CREATED", "PROCESSING" })
+    void markAsCancelled_WhenPaymentCanBeCancelled_ShouldSaveCancellationAndRestoreStock(PaymentStatus initialStatus) {
+        var originalPaymentAttempt = createPaymentAttemptWithStatusAndOrder(orderId, initialStatus);
+        paymentId = originalPaymentAttempt.getId();
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(originalPaymentAttempt));
+        when(orderInternalApi.getAllOrderItemsFromOrder(orderId))
+                .thenReturn(List.of(createOrderItemResponse("SKU-RESTORE", 2L)));
+        mockPaymentRepositorySave();
 
-        assertSame(stalePaymentFailure, actualFailure);
-        verifyNoInteractions(orderInternalApi, productInternalApi);
+        var cancelledPaymentResponse = paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
+
+        InOrder cancellationSequence = inOrder(productInternalApi, orderInternalApi, paymentAttemptRepository);
+        cancellationSequence.verify(productInternalApi).increaseProductStock("SKU-RESTORE", 2L);
+        cancellationSequence.verify(orderInternalApi).markAsPending(orderId);
+        cancellationSequence.verify(paymentAttemptRepository).save(originalPaymentAttempt);
+        assertEquals(paymentId, cancelledPaymentResponse.id());
+        assertEquals(PaymentStatus.CANCELLED, cancelledPaymentResponse.status());
     }
 
     @Test
-    void markAsSucceeded_WhenPaymentIsMissingAfterConflict_ShouldPropagateOriginalConflict() {
+    void markAsCancelled_WhenStatusIsCancelled_ShouldReturnPersistedPaymentWithNoModification() {
+        var cancelledPayment = createPaymentAttemptWithStatusAndOrder(orderId, PaymentStatus.CANCELLED);
+        paymentId = cancelledPayment.getId();
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(cancelledPayment));
+
+        var cancelledPaymentResponse = paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
+
+        assertThat(cancelledPaymentResponse.id()).isEqualTo(paymentId);
+        assertThat(cancelledPaymentResponse.amount()).isEqualByComparingTo(cancelledPayment.getAmount());
+        assertThat(cancelledPaymentResponse.status()).isEqualTo(cancelledPayment.getStatus());
+        assertThat(cancelledPaymentResponse.idempotencyKey()).isEqualTo(cancelledPayment.getIdempotencyKey());
+        verify(productInternalApi, never()).increaseProductStock(anyString(), anyLong());
+        verify(orderInternalApi, never()).markAsPending(any());
+        verify(paymentAttemptRepository, never()).save(any());
+    }
+
+    @Test
+    void markAsCancelled_WhenPaymentIsNotFound_ShouldRejectWithoutRestoringStock() {
         paymentId = UUID.randomUUID();
-        var stalePaymentFailure = new OptimisticLockException("Stale payment");
-        doThrow(stalePaymentFailure).doAnswer(this::executePaymentTransaction).when(transactionTemplate).execute(any());
         when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.empty());
 
-        var actualFailure = assertThrows(OptimisticLockException.class,
-                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF));
+        var paymentNotFoundException = assertThrows(PaymentNotFoundException.class,
+                () -> paymentAttemptTransitionService.markAsCancelled(orderId, paymentId));
 
-        assertSame(stalePaymentFailure, actualFailure);
+        assertEquals("Payment attempt not found.", paymentNotFoundException.getMessage());
+        verifyNoInteractions(orderInternalApi, productInternalApi);
+    }
+
+    @Test
+    void markAsCancelled_WhenPaymentBelongsToAnotherOrder_ShouldRejectWithoutRestoringStock() {
+        var processingPaymentAttempt = createPaymentAttemptWithStatusAndOrder(orderId, PaymentStatus.PROCESSING);
+        paymentId = processingPaymentAttempt.getId();
+        UUID otherOrderId = UUID.randomUUID();
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(processingPaymentAttempt));
+
+        var paymentNotFoundException = assertThrows(PaymentNotFoundException.class,
+                () -> paymentAttemptTransitionService.markAsCancelled(otherOrderId, paymentId));
+
+        assertEquals("Payment attempt not found.", paymentNotFoundException.getMessage());
         verifyNoInteractions(orderInternalApi, productInternalApi);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "uk_provider_provider_ref", "uk_idempotency_key" })
-    void markAsSucceeded_WhenCommitFailsForIntegrityConstraint_ShouldNotAttemptRecovery(String constraintName) {
-        var integrityFailure = createConstraintFailure(constraintName);
-        doThrow(integrityFailure).when(transactionTemplate).execute(any());
-        paymentId = UUID.randomUUID();
+    @EnumSource(value = PaymentStatus.class, mode = Mode.EXCLUDE, names = { "CREATED", "PROCESSING", "CANCELLED" })
+    void markAsCancelled_WhenStateCannotBeCancelled_ShouldRejectWithoutEffects(PaymentStatus initialStatus) {
+        var originalPaymentAttempt = createPaymentAttemptWithStatusAndOrder(orderId, initialStatus);
+        paymentId = originalPaymentAttempt.getId();
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(originalPaymentAttempt));
 
-        var actualFailure = assertThrows(DataIntegrityViolationException.class,
-                () -> paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF));
+        var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
+                () -> paymentAttemptTransitionService.markAsCancelled(orderId, paymentId));
 
-        assertSame(integrityFailure, actualFailure);
-        verify(transactionTemplate).execute(any());
-        verifyNoInteractions(paymentAttemptRepository, orderInternalApi, productInternalApi);
+        assertEquals("Only created or processing payments can be cancelled.",
+                invalidPaymentStateException.getMessage());
+        assertEquals(initialStatus, originalPaymentAttempt.getStatus());
+        verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));
+        verifyNoInteractions(orderInternalApi, productInternalApi);
     }
 
     @Test
-    void markAsSucceeded_WhenCallerOwnsFailedTransaction_ShouldNotRecoverInsideIt() {
-        var stalePaymentFailure = new OptimisticLockException("Stale payment");
-        doThrow(stalePaymentFailure).when(transactionTemplate).execute(any());
-        paymentId = UUID.randomUUID();
-        TransactionSynchronizationManager.setActualTransactionActive(true);
-
-        try {
-            var actualFailure = assertThrows(OptimisticLockException.class,
-                    () -> paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, DEFAULT_PROVIDER_REF));
-
-            assertSame(stalePaymentFailure, actualFailure);
-            verify(transactionTemplate).execute(any());
-            verifyNoInteractions(paymentAttemptRepository, orderInternalApi, productInternalApi);
-        } finally {
-            TransactionSynchronizationManager.setActualTransactionActive(false);
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(longs = { 900, 901 })
-    void startProcessing_WhenPaymentDeadlineHasBeenReached_ShouldRejectBeforeChangingAnything(
-            long paymentAgeInSeconds) {
+    void markAsCancelled_WhenStockRestorationFails_ShouldPropagateWithoutReturningOrderToPending() {
         var createdPaymentAttempt = createPaymentAttemptWithStatusAndOrder(orderId, PaymentStatus.CREATED);
         paymentId = createdPaymentAttempt.getId();
-        ReflectionTestUtils.setField(createdPaymentAttempt, "createdAt", TEST_NOW.minusSeconds(paymentAgeInSeconds));
         when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(createdPaymentAttempt));
+        when(orderInternalApi.getAllOrderItemsFromOrder(orderId))
+                .thenReturn(List.of(createOrderItemResponse("SKU-RESTORE", 2L)));
+        doThrow(new IllegalStateException("Stock restoration failed."))
+                .when(productInternalApi).increaseProductStock("SKU-RESTORE", 2L);
 
-        var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
-                () -> paymentAttemptTransitionService.startProcessing(orderId, paymentId));
+        var stockRestorationException = assertThrows(IllegalStateException.class,
+                () -> paymentAttemptTransitionService.markAsCancelled(orderId, paymentId));
 
-        assertEquals("Expired payment attempts cannot start processing.", invalidPaymentStateException.getMessage());
-        assertEquals(PaymentStatus.CREATED, createdPaymentAttempt.getStatus());
+        assertEquals("Stock restoration failed.", stockRestorationException.getMessage());
+        verify(orderInternalApi, never()).markAsPending(any(UUID.class));
         verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));
-        verifyNoInteractions(orderInternalApi, productInternalApi, customerInternalApi);
     }
 
     private PaymentAttemptEntity createFailedPaymentAttempt(int failureCode, String failureMessage) {

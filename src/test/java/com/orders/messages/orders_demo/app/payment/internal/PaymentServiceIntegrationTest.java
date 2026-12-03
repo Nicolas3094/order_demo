@@ -24,6 +24,7 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.internal.*;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.*;
 import com.orders.messages.orders_demo.app.payment.api.*;
+import com.orders.messages.orders_demo.app.payment.internal.cancellation.PaymentCancellationService;
 import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.*;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
@@ -47,6 +48,9 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
     private OrderRepository orderRepository;
     @Autowired
     private CustomerRepository customerRepository;
+    @Autowired
+    private PaymentCancellationService paymentCancellationService;
+
     private final List<UUID> paymentIds = new ArrayList<>();
     private final List<UUID> orderIds = new ArrayList<>();
     private final List<UUID> customerIds = new ArrayList<>();
@@ -257,7 +261,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
     }
 
     @ParameterizedTest
-    @EnumSource(value = PaymentStatus.class, names = { "FAILED", "CANCELLED", "SUCCEEDED" })
+    @EnumSource(value = PaymentStatus.class, names = { "FAILED", "SUCCEEDED" })
     void shouldRejectInvalidPaymentTransitionsWithoutChangingPersistedState(PaymentStatus status) {
         UUID orderId = persistOrder();
         changeOrderStatus(orderId, OrderStatus.PAYMENT_IN_PROGRESS);
@@ -269,7 +273,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
                 .isInstanceOf(InvalidPaymentStateException.class);
         assertThatThrownBy(() -> paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Declined"))
                 .isInstanceOf(InvalidPaymentStateException.class);
-        assertThatThrownBy(() -> paymentAttemptTransitionService.markAsCancelled(orderId, paymentId))
+        assertThatThrownBy(() -> paymentCancellationService.cancelPayment(orderId, paymentId))
                 .isInstanceOf(InvalidPaymentStateException.class);
         assertThat(readPayment(paymentId).getStatus()).isEqualTo(status);
         assertThat(readPayment(paymentId).getProviderRef()).isNull();

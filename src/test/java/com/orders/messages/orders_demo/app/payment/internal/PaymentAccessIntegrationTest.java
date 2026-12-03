@@ -48,7 +48,12 @@ import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.Stri
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
+import com.stripe.StripeClient;
 import com.stripe.exception.StripeException;
+import com.stripe.model.checkout.Session;
+import com.stripe.service.CheckoutService;
+import com.stripe.service.V1Services;
+import com.stripe.service.checkout.SessionService;
 
 @AutoConfigureMockMvc
 class PaymentAccessIntegrationTest extends PostgresContainer {
@@ -57,6 +62,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
     private static final BigDecimal UNIT_PRICE = new BigDecimal("123.00");
     private static final String ACCESS_DENIED_MESSAGE = "You do not have permission to access this customer's resources.";
     private static final String CHECKOUT_URL = "https://checkout.stripe.test/local";
+    private static final String SESSION_ID = "cs_test_checkout";
 
     @Autowired
     private MockMvc mockMvc;
@@ -81,6 +87,14 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
 
     @MockitoBean
     private StripeCheckoutService stripeCheckoutService;
+    @MockitoBean
+    private SessionService sessionService;
+    @MockitoBean
+    private StripeClient stripeClient;
+    @MockitoBean
+    private V1Services stripeV1Services;
+    @MockitoBean
+    private CheckoutService checkoutService;
 
     private final List<UUID> accountIds = new ArrayList<>();
     private final List<UUID> customerIds = new ArrayList<>();
@@ -293,10 +307,14 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldAllowOwnerCancellingPaymentAndRestoreReservedStock() throws Exception {
+        mockStripeSessionService();
+        when(sessionService.retrieve(SESSION_ID)).thenReturn(createCheckoutSession("open", "unpaid"));
+        when(sessionService.expire(SESSION_ID)).thenReturn(createCheckoutSession("expired", "unpaid"));
 
-        var paymentResponse = createPaymentForOwner();
-        mockMvc.perform(patch(BASE_PATH + "/{paymentId}/cancel", orderId, paymentResponse.paymentAttemptId())
-                .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
+        var paymentResponse = createPayment(orderId, SESSION_ID);
+        mockMvc.perform(
+                patch(BASE_PATH + "/{paymentId}/cancel", orderId, paymentResponse.paymentAttemptId())
+                        .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
 
@@ -313,8 +331,11 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldAllowAdministratorCancellingPaymentAndRestoreReservedStock() throws Exception {
+        mockStripeSessionService();
+        when(sessionService.retrieve(SESSION_ID)).thenReturn(createCheckoutSession("open", "unpaid"));
+        when(sessionService.expire(SESSION_ID)).thenReturn(createCheckoutSession("expired", "unpaid"));
 
-        var paymentResponse = createPaymentForOwner();
+        var paymentResponse = createPayment(orderId, SESSION_ID);
         mockMvc.perform(patch(BASE_PATH + "/{paymentId}/cancel", orderId, paymentResponse.paymentAttemptId())
                 .header(HttpHeaders.AUTHORIZATION, adminAuthorization))
                 .andExpect(status().isOk())
@@ -477,8 +498,12 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
         return transactionTemplate.execute(transactionStatus -> {
             var persistedOrder = orderRepository.saveAndFlush(OrderEntity.builder()
                     .customerId(customerId).currency(Currency.MXN)
-                    .addItem(OrderItemEntity.builder().sku(productSku).description("Description")
-                            .unitPrice(UNIT_PRICE).quantity(2L).build())
+                    .addItem(OrderItemEntity.builder()
+                            .sku(productSku)
+                            .description("Description")
+                            .unitPrice(UNIT_PRICE)
+                            .quantity(2L)
+                            .build())
                     .build());
             orderIds.add(persistedOrder.getId());
             return persistedOrder.getId();
@@ -502,11 +527,14 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
 
     private CheckoutState readCheckoutState(UUID persistedOrderId) {
         return transactionTemplate.execute(transactionStatus -> {
+
             var persistedOrder = orderRepository.findById(persistedOrderId).orElseThrow();
+
             var orderItemStates = persistedOrder.getItems().stream()
                     .map(orderItem -> new OrderItemState(orderItem.getId(), orderItem.getQuantity(),
                             orderItem.getUnitPrice(), orderItem.getLineTotal()))
                     .toList();
+
             var paymentStates = paymentAttemptRepository.findByOrderId(persistedOrderId).stream()
                     .map(payment -> new PaymentState(payment.getId(), payment.getOrderId(), payment.getStatus(),
                             payment.getAmount(), payment.getIdempotencyKey(), payment.getProviderRef(),
@@ -514,6 +542,7 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
                             payment.getCreatedAt(), payment.getUpdatedAt()))
                     .toList();
             long productStock = productRepository.findById(productId).orElseThrow().getQuantity();
+
             return new CheckoutState(persistedOrder.getStatus(), persistedOrder.getVersion(),
                     persistedOrder.getAmountTotal(), orderItemStates, paymentStates, productStock);
         });
@@ -531,4 +560,17 @@ class PaymentAccessIntegrationTest extends PostgresContainer {
             Long version, Instant createdAt, Instant updatedAt) {
     }
 
+    private void mockStripeSessionService() {
+        when(stripeClient.v1()).thenReturn(stripeV1Services);
+        when(stripeV1Services.checkout()).thenReturn(checkoutService);
+        when(checkoutService.sessions()).thenReturn(sessionService);
+    }
+
+    private Session createCheckoutSession(String checkoutStatus, String paymentStatus) {
+        var checkoutSession = new Session();
+        checkoutSession.setId(SESSION_ID);
+        checkoutSession.setStatus(checkoutStatus);
+        checkoutSession.setPaymentStatus(paymentStatus);
+        return checkoutSession;
+    }
 }
