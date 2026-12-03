@@ -22,6 +22,7 @@ import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderGateway;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderLookup;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderResult;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 
@@ -67,7 +68,9 @@ public class PaymentReconciliationJob {
     @Scheduled(fixedDelayString = "${payments.reconciliation.fixed-delay:60000}", initialDelayString = "${payments.reconciliation.initial-delay:60000}")
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void reconcileProcessingPayments() {
+
         PaymentProviderGateway gateway = providerGateway.getIfAvailable();
+
         if (gateway == null) {
             logger.debug("Payment reconciliation skipped: no provider gateway is configured.");
             return;
@@ -75,9 +78,13 @@ public class PaymentReconciliationJob {
 
         Instant deadline = clock.instant().minus(processingTimeout);
         UUID afterId = null;
+
         while (true) {
             var paymentIds = paymentRepository.findProcessingPaymentIdsDueForReconciliation(
-                    PaymentStatus.PROCESSING, deadline, afterId, PageRequest.of(0, batchSize));
+                    PaymentStatus.PROCESSING,
+                    deadline,
+                    afterId,
+                    PageRequest.of(0, batchSize));
             if (paymentIds.isEmpty()) {
                 return;
             }
@@ -101,10 +108,14 @@ public class PaymentReconciliationJob {
                 || paymentSnapshot.getUpdatedAt().isAfter(deadline)) {
             return;
         }
-
+        var paymentLookup = new PaymentProviderLookup(
+                paymentSnapshot.getProvider(),
+                paymentSnapshot.getProviderCheckoutId(),
+                paymentSnapshot.getProviderRef(),
+                paymentSnapshot.getAmount(),
+                paymentSnapshot.getCurrency());
         // The provider call runs after the read transaction has finished, without holding database locks.
-        PaymentProviderResult providerResult = gateway.lookupPayment(paymentSnapshot.getProvider(),
-                paymentSnapshot.getIdempotencyKey(), paymentSnapshot.getProviderRef());
+        PaymentProviderResult providerResult = gateway.lookupPayment(paymentLookup);
         if (!hasConfirmedOutcome(providerResult)) {
             return;
         }

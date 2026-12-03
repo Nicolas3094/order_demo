@@ -27,8 +27,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.test.context.TestPropertySource;
 import java.util.concurrent.CyclicBarrier;
 
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.any;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
@@ -38,6 +37,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.orders.messages.orders_demo.app.payment.internal.checkout.PaymentCheckoutStateService;
+import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderLookup;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
@@ -71,6 +73,8 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
     private PaymentAttemptTransitionService paymentAttemptTransitionService;
     @Autowired
     private PaymentAttemptCreationService paymentAttemptCreationService;
+    @Autowired
+    private PaymentCheckoutStateService paymentCheckoutStateService;
     @MockitoBean
     private PaymentProviderGateway paymentProviderGateway;
     @Autowired
@@ -95,7 +99,6 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
     private UUID orderId;
     private UUID paymentId;
     private String productSku;
-    private CreatePaymentAttemptRequest originalCreatePaymentRequest;
     private Long initialPaymentVersion;
     private Long initialOrderVersion;
 
@@ -110,10 +113,11 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
         productSku = savedProduct.getSku();
         productIds.add(productId);
         orderId = persistOrder();
-        originalCreatePaymentRequest = createPaymentRequest();
+        var originalCreatePaymentRequest = createPaymentRequest();
         paymentId = paymentAttemptCreationService.createPaymentAttempt(orderId, originalCreatePaymentRequest).id();
         setCreatedAt(paymentId, EVALUATION_TIME);
         paymentAttemptTransitionService.startProcessing(orderId, paymentId);
+        associateCheckout(orderId, paymentId);
         setUpdatedAt(paymentId, EVALUATION_TIME.minus(PAYMENT_LIFETIME));
         initialPaymentVersion = paymentRepository.findById(paymentId).orElseThrow().getVersion();
         initialOrderVersion = orderRepository.findById(orderId).orElseThrow().getVersion();
@@ -137,20 +141,18 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
     @Test
     void shouldCompleteOrderForConfirmedSuccessWithoutRestoringStock() {
         var providerResult = successfulProviderResult();
-        when(paymentProviderGateway.lookupPayment(PaymentProvider.STRIPE,
-                originalCreatePaymentRequest.idempotencyKey(), null)).thenReturn(providerResult);
+        when(paymentProviderGateway.lookupPayment(expectedPaymentLookup(null))).thenReturn(providerResult);
 
         paymentReconciliationJob.reconcileProcessingPayments();
 
         assertPaymentOrderAndStock(PaymentStatus.SUCCEEDED, OrderStatus.PAID, 23L);
         assertThat(paymentRepository.findById(paymentId).orElseThrow().getProviderRef()).isEqualTo("provider-success");
-        verify(paymentProviderGateway).lookupPayment(PaymentProvider.STRIPE,
-                originalCreatePaymentRequest.idempotencyKey(), null);
+        verify(paymentProviderGateway).lookupPayment(expectedPaymentLookup(null));
     }
 
     @Test
     void shouldRecordConfirmedFailureAndRestoreStockWithoutClearingCart() {
-        when(paymentProviderGateway.lookupPayment(any(), any(), any())).thenReturn(failedProviderResult());
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class))).thenReturn(failedProviderResult());
 
         paymentReconciliationJob.reconcileProcessingPayments();
 
@@ -163,7 +165,7 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
     @Test
     void shouldCancelOnlyAfterProviderConfirmsCancellationAndRestoreStock() {
         var cancelledProviderResult = new PaymentProviderResult(PaymentProviderOutcome.CANCELLED, null, null, null);
-        when(paymentProviderGateway.lookupPayment(any(), any(), any())).thenReturn(cancelledProviderResult);
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class))).thenReturn(cancelledProviderResult);
 
         paymentReconciliationJob.reconcileProcessingPayments();
 
@@ -173,19 +175,18 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
     @ParameterizedTest
     @EnumSource(value = PaymentProviderOutcome.class, names = { "PENDING", "UNKNOWN" })
     void shouldKeepReservationAndVersionsWhenProviderCannotConfirmTerminalOutcome(PaymentProviderOutcome outcome) {
-        when(paymentProviderGateway.lookupPayment(any(), any(), any()))
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class)))
                 .thenReturn(new PaymentProviderResult(outcome, null, null, null));
 
         paymentReconciliationJob.reconcileProcessingPayments();
 
         assertUnchangedProcessingReservation();
-        verify(paymentProviderGateway).lookupPayment(PaymentProvider.STRIPE,
-                originalCreatePaymentRequest.idempotencyKey(), null);
+        verify(paymentProviderGateway).lookupPayment(expectedPaymentLookup(null));
     }
 
     @Test
     void shouldKeepReservationWhenProviderLookupFailsAndRetryOnNextExecution() {
-        when(paymentProviderGateway.lookupPayment(any(), any(), any()))
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class)))
                 .thenThrow(new IllegalStateException("Provider unavailable."))
                 .thenReturn(failedProviderResult());
 
@@ -194,8 +195,7 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
         paymentReconciliationJob.reconcileProcessingPayments();
 
         assertPaymentOrderAndStock(PaymentStatus.FAILED, OrderStatus.PENDING_PAYMENT, 25L);
-        verify(paymentProviderGateway, times(2)).lookupPayment(PaymentProvider.STRIPE,
-                originalCreatePaymentRequest.idempotencyKey(), null);
+        verify(paymentProviderGateway, times(2)).lookupPayment(expectedPaymentLookup(null));
     }
 
     @ParameterizedTest
@@ -215,14 +215,12 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
         transactionTemplate.executeWithoutResult(status -> entityManager.createNativeQuery(
                 "UPDATE payment_attempt SET provider_ref = :providerRef WHERE id = :paymentId")
                 .setParameter("providerRef", "known-operation").setParameter("paymentId", paymentId).executeUpdate());
-        when(paymentProviderGateway.lookupPayment(PaymentProvider.STRIPE,
-                originalCreatePaymentRequest.idempotencyKey(), "known-operation"))
+        when(paymentProviderGateway.lookupPayment(expectedPaymentLookup("known-operation")))
                 .thenReturn(new PaymentProviderResult(PaymentProviderOutcome.PENDING, "known-operation", null, null));
 
         paymentReconciliationJob.reconcileProcessingPayments();
 
-        verify(paymentProviderGateway).lookupPayment(PaymentProvider.STRIPE,
-                originalCreatePaymentRequest.idempotencyKey(), "known-operation");
+        verify(paymentProviderGateway).lookupPayment(expectedPaymentLookup("known-operation"));
         assertUnchangedProcessingReservation();
     }
 
@@ -253,7 +251,7 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldNotRestoreStockOrQueryAgainAfterRepeatedSuccessfulReconciliation() {
-        when(paymentProviderGateway.lookupPayment(any(), any(), any())).thenReturn(failedProviderResult());
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class))).thenReturn(failedProviderResult());
 
         paymentReconciliationJob.reconcileProcessingPayments();
         paymentReconciliationJob.reconcileProcessingPayments();
@@ -261,8 +259,7 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
         assertPaymentOrderAndStock(PaymentStatus.FAILED, OrderStatus.PENDING_PAYMENT, 25L);
         assertThat(paymentRepository.findById(paymentId).orElseThrow().getVersion())
                 .isEqualTo(initialPaymentVersion + 1);
-        verify(paymentProviderGateway).lookupPayment(PaymentProvider.STRIPE,
-                originalCreatePaymentRequest.idempotencyKey(), null);
+        verify(paymentProviderGateway).lookupPayment(expectedPaymentLookup(null));
     }
 
     @Test
@@ -271,9 +268,8 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
         UUID thirdPaymentId = persistAdditionalProcessingPayment();
         UUID fourthPaymentId = persistAdditionalProcessingPayment();
         UUID fifthPaymentId = persistAdditionalProcessingPayment();
-        when(paymentProviderGateway.lookupPayment(any(), any(), any())).thenReturn(failedProviderResult());
-        when(paymentProviderGateway.lookupPayment(PaymentProvider.STRIPE,
-                originalCreatePaymentRequest.idempotencyKey(), null))
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class))).thenReturn(failedProviderResult());
+        when(paymentProviderGateway.lookupPayment(expectedPaymentLookup(null)))
                 .thenThrow(new IllegalStateException("Provider unavailable for this attempt."));
 
         paymentReconciliationJob.reconcileProcessingPayments();
@@ -283,12 +279,12 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
         assertReconciledFailure(fourthPaymentId);
         assertReconciledFailure(fifthPaymentId);
         assertUnchangedProcessingReservation();
-        verify(paymentProviderGateway, times(5)).lookupPayment(any(), any(), any());
+        verify(paymentProviderGateway, times(5)).lookupPayment(any(PaymentProviderLookup.class));
     }
 
     @Test
     void shouldRollBackFailedStockRestorationAndKeepPaymentProcessing() {
-        when(paymentProviderGateway.lookupPayment(any(), any(), any())).thenReturn(failedProviderResult());
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class))).thenReturn(failedProviderResult());
         productRepository.deleteById(productId);
 
         paymentReconciliationJob.reconcileProcessingPayments();
@@ -298,13 +294,12 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
         assertThat(unchangedPayment.getVersion()).isEqualTo(initialPaymentVersion);
         assertCartAndOrder(OrderStatus.PAYMENT_IN_PROGRESS);
         assertThat(orderRepository.findById(orderId).orElseThrow().getVersion()).isEqualTo(initialOrderVersion);
-        verify(paymentProviderGateway).lookupPayment(PaymentProvider.STRIPE,
-                originalCreatePaymentRequest.idempotencyKey(), null);
+        verify(paymentProviderGateway).lookupPayment(expectedPaymentLookup(null));
     }
 
     @Test
     void shouldPreserveWebhookSuccessCommittedWhileProviderLookupWasInProgress() {
-        when(paymentProviderGateway.lookupPayment(any(), any(), any())).thenAnswer(invocation -> {
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class))).thenAnswer(invocation -> {
             paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, "webhook-success");
             return failedProviderResult();
         });
@@ -318,7 +313,7 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
     @Test
     void shouldRestoreStockOnceWhenTwoReconciliationsReceiveTheSameFailure() throws Exception {
         var providerLookupBarrier = new CyclicBarrier(2);
-        when(paymentProviderGateway.lookupPayment(any(), any(), any())).thenAnswer(invocation -> {
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class))).thenAnswer(invocation -> {
             awaitProviderLookups(providerLookupBarrier);
             return failedProviderResult();
         });
@@ -344,19 +339,18 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldKeepReservationWhenProviderReturnsSuccessWithoutReference() {
-        when(paymentProviderGateway.lookupPayment(any(), any(), any()))
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class)))
                 .thenReturn(new PaymentProviderResult(PaymentProviderOutcome.SUCCEEDED, null, null, null));
 
         paymentReconciliationJob.reconcileProcessingPayments();
 
         assertUnchangedProcessingReservation();
-        verify(paymentProviderGateway).lookupPayment(PaymentProvider.STRIPE,
-                originalCreatePaymentRequest.idempotencyKey(), null);
+        verify(paymentProviderGateway).lookupPayment(expectedPaymentLookup(null));
     }
 
     @Test
     void shouldConsultProviderOutsideDatabaseTransactionBeforeApplyingConfirmedOutcome() {
-        when(paymentProviderGateway.lookupPayment(any(), any(), any())).thenAnswer(invocation -> {
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class))).thenAnswer(invocation -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             return successfulProviderResult();
         });
@@ -364,24 +358,22 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
         paymentReconciliationJob.reconcileProcessingPayments();
 
         assertPaymentOrderAndStock(PaymentStatus.SUCCEEDED, OrderStatus.PAID, 23L);
-        verify(paymentProviderGateway).lookupPayment(PaymentProvider.STRIPE,
-                originalCreatePaymentRequest.idempotencyKey(), null);
+        verify(paymentProviderGateway).lookupPayment(expectedPaymentLookup(null));
     }
 
     @Test
     void shouldKeepReservationWhenProviderReturnsNoResult() {
-        when(paymentProviderGateway.lookupPayment(any(), any(), any())).thenReturn(null);
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class))).thenReturn(null);
 
         paymentReconciliationJob.reconcileProcessingPayments();
 
         assertUnchangedProcessingReservation();
-        verify(paymentProviderGateway).lookupPayment(PaymentProvider.STRIPE,
-                originalCreatePaymentRequest.idempotencyKey(), null);
+        verify(paymentProviderGateway).lookupPayment(expectedPaymentLookup(null));
     }
 
     @Test
     void shouldSuspendCallerTransactionAndCommitReconciliationIndependently() {
-        when(paymentProviderGateway.lookupPayment(any(), any(), any())).thenAnswer(invocation -> {
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class))).thenAnswer(invocation -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             return successfulProviderResult();
         });
@@ -398,13 +390,12 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
     @MethodSource("invalidProviderResults")
     void shouldKeepReservationWhenProviderReturnsIncompleteOrInvalidDetails(
             PaymentProviderResult invalidProviderResult) {
-        when(paymentProviderGateway.lookupPayment(any(), any(), any())).thenReturn(invalidProviderResult);
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class))).thenReturn(invalidProviderResult);
 
         paymentReconciliationJob.reconcileProcessingPayments();
 
         assertUnchangedProcessingReservation();
-        verify(paymentProviderGateway).lookupPayment(PaymentProvider.STRIPE,
-                originalCreatePaymentRequest.idempotencyKey(), null);
+        verify(paymentProviderGateway).lookupPayment(expectedPaymentLookup(null));
     }
 
     private static Stream<PaymentProviderResult> invalidProviderResults() {
@@ -417,12 +408,23 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
                 new PaymentProviderResult(PaymentProviderOutcome.FAILED, null, 402, " "));
     }
 
+    private PaymentProviderLookup expectedPaymentLookup(String providerRef) {
+        return new PaymentProviderLookup(PaymentProvider.STRIPE, "cs_reconciliation_" + paymentId,
+                providerRef, new BigDecimal("200.00"), Currency.MXN);
+    }
+
+    private void associateCheckout(UUID currentOrderId, UUID currentPaymentId) {
+        paymentCheckoutStateService.associateCheckout(currentOrderId, currentPaymentId, PaymentProvider.STRIPE,
+                "cs_reconciliation_" + currentPaymentId, "https://checkout.stripe.test/" + currentPaymentId);
+    }
+
     private UUID persistAdditionalProcessingPayment() {
         UUID additionalOrderId = persistOrder();
         UUID additionalPaymentId = paymentAttemptCreationService
                 .createPaymentAttempt(additionalOrderId, createPaymentRequest()).id();
         setCreatedAt(additionalPaymentId, EVALUATION_TIME);
         paymentAttemptTransitionService.startProcessing(additionalOrderId, additionalPaymentId);
+        associateCheckout(additionalOrderId, additionalPaymentId);
         setUpdatedAt(additionalPaymentId, EVALUATION_TIME.minus(PAYMENT_LIFETIME));
         return additionalPaymentId;
     }

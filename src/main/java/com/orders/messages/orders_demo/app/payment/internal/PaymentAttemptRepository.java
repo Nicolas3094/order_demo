@@ -46,7 +46,10 @@ public interface PaymentAttemptRepository extends JpaRepository<PaymentAttemptEn
               AND (:afterId IS NULL OR payment.id > :afterId)
             ORDER BY payment.id ASC
             """)
-    List<UUID> findProcessingPaymentIdsDueForReconciliation(@Param("status") PaymentStatus status,
-            @Param("deadline") Instant deadline, @Param("afterId") UUID afterId, Pageable pageable);
+    List<UUID> findProcessingPaymentIdsDueForReconciliation(
+            @Param("status") PaymentStatus status,
+            @Param("deadline") Instant deadline,
+            @Param("afterId") UUID afterId,
+            Pageable pageable);
 
 }
