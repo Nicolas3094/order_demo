@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 
+import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookSignatureException;
@@ -37,13 +38,7 @@ public class StripeWebhookService {
 
     public void handleWebhookEvent(String payload, String sigHeader) {
 
-        Event event;
-
-        try {
-            event = Webhook.constructEvent(payload, sigHeader, stripeProperties.webhookSecret());
-        } catch (SignatureVerificationException e) {
-            throw new InvalidWebhookSignatureException();
-        }
+        Event event = obtainValidatedEvent(payload, sigHeader);
 
         switch (event.getType()) {
             case "payment_intent.succeeded" -> handleOnSuccess(event);
@@ -53,17 +48,29 @@ public class StripeWebhookService {
     }
 
     private void handleOnSuccess(Event event) {
+        var paymentIntent = obtainValidatedPaymentIntent(event);
+        var persistedPayment = obtainValidatedPersistedPayment(paymentIntent);
+        long receivedAmount = paymentIntent.getAmountReceived();
+        String receivedCurrency = paymentIntent.getCurrency();
 
-        var intent = event.getDataObjectDeserializer().getObject().orElseThrow(() -> new IllegalStateException(
-                "Stripe event data could not be deserialized."));
+        long registeredAmount = stripeAmountConverter.toMinorUnits(persistedPayment.getAmount(),
+                persistedPayment.getCurrency());
 
-        if (!(intent instanceof PaymentIntent paymentIntent)) {
-            throw new IllegalStateException(
-                    "Expected a PaymentIntent for payment_intent.succeeded.");
+        if (receivedAmount != registeredAmount
+                || !receivedCurrency.equalsIgnoreCase(persistedPayment.getCurrency().name())) {
+            throw new InvalidPaymentStateException(
+                    "Payment attempt does not match with registered amount and/or currency.");
         }
 
+        paymentAttemptTransitionService
+                .markAsSucceeded(
+                        persistedPayment.getOrderId(),
+                        persistedPayment.getId(),
+                        paymentIntent.getId());
+    }
+
+    private PaymentAttemptEntity obtainValidatedPersistedPayment(PaymentIntent paymentIntent) {
         String paymentAttemptId = Objects.requireNonNull(paymentIntent.getMetadata().get("paymentAttemptId"));
-        String providerRef = paymentIntent.getId();
 
         if (paymentAttemptId.isBlank()) {
             throw new PaymentNotFoundException();
@@ -77,19 +84,26 @@ public class StripeWebhookService {
             throw new InvalidPaymentStateException("Payment attempt does not belong to Stripe.");
         }
 
-        long receivedAmount = paymentIntent.getAmountReceived();
-        String receivedCurrency = paymentIntent.getCurrency();
-        long registeredAmount = stripeAmountConverter.toMinorUnits(persistedPayment.getAmount(),
-                persistedPayment.getCurrency());
-
-        if (receivedAmount != registeredAmount
-                || !receivedCurrency.equalsIgnoreCase(persistedPayment.getCurrency().name())) {
-            throw new InvalidPaymentStateException(
-                    "Payment attempt does not match with registered amount and/or currency.");
-        }
-
-        paymentAttemptTransitionService
-                .markAsSucceeded(persistedPayment.getOrderId(), paymentId, providerRef);
+        return persistedPayment;
     }
 
+    private PaymentIntent obtainValidatedPaymentIntent(Event event) {
+        var intent = event.getDataObjectDeserializer().getObject().orElseThrow(
+                () -> new IllegalStateException("Stripe event data could not be deserialized."));
+
+        if (!(intent instanceof PaymentIntent paymentIntent)) {
+            throw new IllegalStateException("Expected a PaymentIntent for payment_intent.succeeded.");
+        }
+
+        return paymentIntent;
+
+    }
+
+    private Event obtainValidatedEvent(String payload, String sigHeader) {
+        try {
+            return Webhook.constructEvent(payload, sigHeader, stripeProperties.webhookSecret());
+        } catch (SignatureVerificationException e) {
+            throw new InvalidWebhookSignatureException();
+        }
+    }
 }
