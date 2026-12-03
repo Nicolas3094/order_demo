@@ -15,7 +15,10 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "payments.stripe.success-url=http://localhost:3000/checkout/success",
+        "payments.stripe.cancel-url=http://localhost:3000/checkout/cancel"
+})
 @Testcontainers
 // The container restarts per test class; rebuild the datasource with its new port.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)

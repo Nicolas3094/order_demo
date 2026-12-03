@@ -187,7 +187,8 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
 
         assertThat(recoveredCheckout.paymentAttemptId()).isEqualTo(uncertainPayment.getId());
         verify(stripeCheckoutService, times(2)).createCheckoutSession(
-                new StripeCheckoutRequest(uncertainPayment.getId(), new BigDecimal("247.00"), Currency.USD));
+                new StripeCheckoutRequest(uncertainPayment.getId(), new BigDecimal("247.00"), Currency.USD,
+                        "http://localhost:3000/checkout/success", "http://localhost:3000/checkout/cancel"));
         assertThat(paymentRepository.findByOrderId(orderId)).hasSize(1);
         assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(98L);
     }
@@ -212,7 +213,8 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
         assertThat(recoveredCheckout.paymentAttemptId()).isEqualTo(unassociatedPayment.getId());
         assertThat(recoveredCheckout.providerCheckoutId()).isEqualTo(checkoutId);
         verify(stripeCheckoutService, times(2)).createCheckoutSession(
-                new StripeCheckoutRequest(unassociatedPayment.getId(), new BigDecimal("247.00"), Currency.USD));
+                new StripeCheckoutRequest(unassociatedPayment.getId(), new BigDecimal("247.00"), Currency.USD,
+                        "http://localhost:3000/checkout/success", "http://localhost:3000/checkout/cancel"));
         assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(98L);
     }
 

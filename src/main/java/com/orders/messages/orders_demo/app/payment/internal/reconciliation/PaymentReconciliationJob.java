@@ -13,6 +13,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+import com.orders.messages.orders_demo.app.payment.internal.checkout.PaymentCheckoutRecoveryService;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
@@ -51,6 +53,7 @@ public class PaymentReconciliationJob {
     private final PaymentAttemptTransitionService paymentAttemptTransitionService;
     private final ObjectProvider<PaymentProviderGateway> providerGateway;
     private final Clock clock;
+    private final PaymentCheckoutRecoveryService checkoutRecoveryService;
     /** Time without updates before a processing payment can be checked. */
     private final Duration processingTimeout;
     /** Maximum number of payments returned by each query. */
@@ -81,6 +84,7 @@ public class PaymentReconciliationJob {
             ObjectProvider<PaymentProviderGateway> providerGateway,
             PlatformTransactionManager transactionManager,
             Clock clock,
+            PaymentCheckoutRecoveryService checkoutRecoveryService,
             @Value("${payments.reconciliation.processing-timeout:PT15M}") Duration processingTimeout,
             @Value("${payments.reconciliation.batch-size:100}") int batchSize) {
         if (processingTimeout.isNegative() || processingTimeout.isZero()) {
@@ -93,6 +97,7 @@ public class PaymentReconciliationJob {
         this.paymentAttemptTransitionService = paymentAttemptTransitionService;
         this.providerGateway = providerGateway;
         this.clock = clock;
+        this.checkoutRecoveryService = checkoutRecoveryService;
         this.processingTimeout = processingTimeout;
         this.batchSize = batchSize;
         this.readTransaction = new TransactionTemplate(transactionManager);
@@ -185,14 +190,34 @@ public class PaymentReconciliationJob {
      * @throws RuntimeException if checking or updating fails; the caller logs the error and continues
      */
     private void reconcilePayment(UUID paymentId, Instant deadline, PaymentProviderGateway gateway) {
-        PaymentAttemptEntity paymentSnapshot = readTransaction
-                .execute(status -> paymentRepository.findById(paymentId).orElse(null));
+
+        PaymentAttemptEntity paymentSnapshot = readTransaction.execute(
+                status -> paymentRepository.findById(paymentId).orElse(null));
 
         if (paymentSnapshot == null
                 || paymentSnapshot.getStatus() != PaymentStatus.PROCESSING
                 || paymentSnapshot.getUpdatedAt().isAfter(deadline)) {
             return;
         }
+
+        if (!StringUtils.hasText(paymentSnapshot.getProviderCheckoutId())) {
+
+            var recoveredCheckout = checkoutRecoveryService.recoverCheckout(paymentSnapshot.getOrderId(), paymentId);
+
+            if (recoveredCheckout.isEmpty()) {
+                logger.warn(
+                        "Checkout for payment {} cannot be recovered automatically; provider confirmation is required.",
+                        paymentId);
+                return;
+            }
+
+            paymentSnapshot = readTransaction.execute(status -> paymentRepository.findById(paymentId).orElse(null));
+
+            if (paymentSnapshot == null || paymentSnapshot.getStatus() != PaymentStatus.PROCESSING) {
+                return;
+            }
+        }
+
         var paymentLookup = new PaymentProviderLookup(
                 paymentSnapshot.getProvider(),
                 paymentSnapshot.getProviderCheckoutId(),

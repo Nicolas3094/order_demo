@@ -11,7 +11,6 @@ import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutRequest;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
 import com.stripe.exception.StripeException;
 
@@ -37,7 +36,7 @@ public class PaymentCheckoutService {
      *
      * <p>
      * Failures do not imply that no session exists remotely. They propagate without cancelling
-     * the attempt or restoring stock. This coordinator is not yet exposed through an HTTP endpoint.
+     * the attempt or restoring stock. Retries use the stored request and stop after the safe recovery window.
      * </p>
      *
      * @param orderId              order to pay; caller must enforce ownership and email verification
@@ -74,9 +73,7 @@ public class PaymentCheckoutService {
                     checkoutData.checkoutUrl());
         }
 
-        var stripeCheckoutResponse = stripeCheckoutService.createCheckoutSession(
-                new StripeCheckoutRequest(
-                        checkoutData.paymentAttemptId(), checkoutData.amount(), checkoutData.currency()));
+        var stripeCheckoutResponse = stripeCheckoutService.createCheckoutSession(checkoutData.checkoutRequest());
 
         return checkoutStateService.associateCheckout(
                 orderId,

@@ -165,7 +165,8 @@ class PaymentReconciliationIntegrationTest extends PostgresContainer {
     @Test
     void shouldCancelOnlyAfterProviderConfirmsCancellationAndRestoreStock() {
         var cancelledProviderResult = new PaymentProviderResult(PaymentProviderOutcome.CANCELLED, null, null, null);
-        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class))).thenReturn(cancelledProviderResult);
+        when(paymentProviderGateway.lookupPayment(any(PaymentProviderLookup.class)))
+                .thenReturn(cancelledProviderResult);
 
         paymentReconciliationJob.reconcileProcessingPayments();
 

@@ -44,10 +44,10 @@ class StripePaymentProviderGatewayIntegrationTest extends StripeTestBase {
                  "amount":24600,"amount_received":24600,"currency":"mxn"}
                 """;
         stripeServer.removeContext("/v1/checkout/sessions");
-        stripeServer.createContext("/v1/checkout/sessions", exchange ->
-                respondToStripeRequest(exchange, responseStatus, responseBody));
-        stripeServer.createContext("/v1/payment_intents", exchange ->
-                respondToStripeRequest(exchange, paymentIntentStatus, paymentIntentResponse));
+        stripeServer.createContext("/v1/checkout/sessions",
+                exchange -> respondToStripeRequest(exchange, responseStatus, responseBody));
+        stripeServer.createContext("/v1/payment_intents",
+                exchange -> respondToStripeRequest(exchange, paymentIntentStatus, paymentIntentResponse));
         stripePaymentProviderGateway = new StripePaymentProviderGateway(stripeClient, new StripeAmountConverter());
         paymentLookup = new PaymentProviderLookup(PaymentProvider.STRIPE, CHECKOUT_ID, null,
                 new BigDecimal("246.00"), Currency.MXN);
@@ -184,6 +184,7 @@ class StripePaymentProviderGatewayIntegrationTest extends StripeTestBase {
         assertThat(stripeRequest).as("Stripe lookup must reach the local server").isNotNull();
         return stripeRequest;
     }
+
     private record GatewayRequest(String method, String path, String authorization, String idempotencyKey,
             Map<String, String> form) {
     }

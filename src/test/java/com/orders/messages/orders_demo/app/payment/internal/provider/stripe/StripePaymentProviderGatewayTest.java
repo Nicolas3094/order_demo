@@ -71,7 +71,8 @@ class StripePaymentProviderGatewayTest {
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.CANCELLED, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.CANCELLED, null, null, null));
         verifyNoInteractions(paymentIntentService);
         verify(sessionService, never()).expire(CHECKOUT_ID);
     }
@@ -115,7 +116,8 @@ class StripePaymentProviderGatewayTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "processing", "requires_action", "requires_capture", "requires_confirmation", "requires_payment_method" })
+    @ValueSource(strings = { "processing", "requires_action", "requires_capture", "requires_confirmation",
+            "requires_payment_method" })
     void lookupPayment_WhenIntentCanStillProgress_ShouldKeepReservation(String intentStatus) throws Exception {
         mockCheckoutService();
         when(sessionService.retrieve(CHECKOUT_ID)).thenReturn(createCheckoutSession("complete", "paid"));
@@ -129,33 +131,39 @@ class StripePaymentProviderGatewayTest {
 
     @ParameterizedTest
     @CsvSource({ "expired,paid", "expired,", "open,paid", "complete,no_payment_required", "unknown,unpaid", ",unpaid" })
-    void lookupPayment_WhenSessionStateIsUnknownOrInconsistent_ShouldNotConfirmOutcome(String checkoutStatus, String paymentStatus) throws Exception {
+    void lookupPayment_WhenSessionStateIsUnknownOrInconsistent_ShouldNotConfirmOutcome(String checkoutStatus,
+            String paymentStatus) throws Exception {
         mockCheckoutService();
         when(sessionService.retrieve(CHECKOUT_ID)).thenReturn(createCheckoutSession(checkoutStatus, paymentStatus));
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
         verifyNoInteractions(paymentIntentService);
     }
 
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = " ")
-    void lookupPayment_WhenCheckoutIdIsMissing_ShouldReturnUnknownWithoutCallingStripe(String checkoutId) throws Exception {
+    void lookupPayment_WhenCheckoutIdIsMissing_ShouldReturnUnknownWithoutCallingStripe(String checkoutId)
+            throws Exception {
         paymentLookup = new PaymentProviderLookup(PaymentProvider.STRIPE, checkoutId, PAYMENT_INTENT_ID,
                 new BigDecimal("246.00"), Currency.MXN);
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
         verifyNoInteractions(stripeClient);
     }
 
     @ParameterizedTest
     @EnumSource(value = PaymentProvider.class, names = { "PAYPAL", "NONE" })
-    void lookupPayment_WhenProviderIsUnsupported_ShouldRejectWithoutCallingStripe(PaymentProvider provider) throws Exception {
-        paymentLookup = new PaymentProviderLookup(provider, CHECKOUT_ID, null, new BigDecimal("246.00"), Currency.MXN);
+    void lookupPayment_WhenProviderIsUnsupported_ShouldRejectWithoutCallingStripe(PaymentProvider provider)
+            throws Exception {
+        paymentLookup = new PaymentProviderLookup(provider, CHECKOUT_ID, null, new BigDecimal("246.00"),
+                Currency.MXN);
 
         Throwable lookupFailure = catchThrowable(() -> stripePaymentProviderGateway.lookupPayment(paymentLookup));
 
@@ -171,7 +179,8 @@ class StripePaymentProviderGatewayTest {
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
     }
 
     @Test
@@ -184,7 +193,8 @@ class StripePaymentProviderGatewayTest {
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
         verifyNoInteractions(paymentIntentService);
     }
 
@@ -198,7 +208,8 @@ class StripePaymentProviderGatewayTest {
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
         verifyNoInteractions(paymentIntentService);
     }
 
@@ -212,7 +223,8 @@ class StripePaymentProviderGatewayTest {
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
         verifyNoInteractions(paymentIntentService);
     }
 
@@ -243,7 +255,8 @@ class StripePaymentProviderGatewayTest {
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
     }
 
     @Test
@@ -257,7 +270,8 @@ class StripePaymentProviderGatewayTest {
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
     }
 
     @Test
@@ -271,7 +285,8 @@ class StripePaymentProviderGatewayTest {
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
     }
 
     @Test
@@ -285,7 +300,8 @@ class StripePaymentProviderGatewayTest {
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
     }
 
     @Test
@@ -299,7 +315,8 @@ class StripePaymentProviderGatewayTest {
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
     }
 
     @Test
@@ -311,7 +328,8 @@ class StripePaymentProviderGatewayTest {
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
     }
 
     @ParameterizedTest
@@ -325,7 +343,8 @@ class StripePaymentProviderGatewayTest {
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
-        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
+        assertThat(providerResult)
+                .isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.UNKNOWN, null, null, null));
     }
 
     @Test

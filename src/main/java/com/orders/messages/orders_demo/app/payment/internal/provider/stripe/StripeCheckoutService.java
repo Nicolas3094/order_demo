@@ -48,7 +48,11 @@ public class StripeCheckoutService {
         Objects.requireNonNull(stripeCheckoutRequest, "Checkout request is required.");
         Objects.requireNonNull(stripeCheckoutRequest.paymentAttemptId(), "Payment attempt ID is required.");
 
-        validateReturnUrls();
+        String successUrl = stripeCheckoutRequest.successUrl() != null
+                ? stripeCheckoutRequest.successUrl() : stripeProperties.successUrl();
+        String cancelUrl = stripeCheckoutRequest.cancelUrl() != null
+                ? stripeCheckoutRequest.cancelUrl() : stripeProperties.cancelUrl();
+        validateReturnUrls(successUrl, cancelUrl);
 
         long amountInMinorUnits = stripeAmountConverter.toMinorUnits(
                 stripeCheckoutRequest.amount(), stripeCheckoutRequest.currency());
@@ -65,8 +69,8 @@ public class StripeCheckoutService {
                 .build();
         var sessionCreateParams = SessionCreateParams.builder()
                 .setMode(SessionCreateParams.Mode.PAYMENT)
-                .setSuccessUrl(stripeProperties.successUrl())
-                .setCancelUrl(stripeProperties.cancelUrl())
+                .setSuccessUrl(successUrl)
+                .setCancelUrl(cancelUrl)
                 .setClientReferenceId(paymentAttemptId)
                 .putMetadata("paymentAttemptId", paymentAttemptId)
                 .setPaymentIntentData(
@@ -96,11 +100,11 @@ public class StripeCheckoutService {
     }
 
     /** Rejects missing return URLs before making an external request. */
-    private void validateReturnUrls() {
-        if (!StringUtils.hasText(stripeProperties.successUrl())) {
+    private void validateReturnUrls(String successUrl, String cancelUrl) {
+        if (!StringUtils.hasText(successUrl)) {
             throw new IllegalStateException("payments.stripe.success-url is required to create Checkout sessions.");
         }
-        if (!StringUtils.hasText(stripeProperties.cancelUrl())) {
+        if (!StringUtils.hasText(cancelUrl)) {
             throw new IllegalStateException("payments.stripe.cancel-url is required to create Checkout sessions.");
         }
     }
