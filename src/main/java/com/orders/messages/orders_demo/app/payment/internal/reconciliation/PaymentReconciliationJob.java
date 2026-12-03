@@ -3,6 +3,7 @@ package com.orders.messages.orders_demo.app.payment.internal.reconciliation;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -77,33 +78,35 @@ public class PaymentReconciliationJob {
         }
 
         Instant deadline = clock.instant().minus(processingTimeout);
-        UUID afterId = null;
+        UUID pointerId = null;
+        List<UUID> outdatedPaymentsList;
 
-        while (true) {
-            var paymentIds = paymentRepository.findProcessingPaymentIdsDueForReconciliation(
+        do {
+            outdatedPaymentsList = paymentRepository.findProcessingPaymentIdsDueForReconciliation(
                     PaymentStatus.PROCESSING,
                     deadline,
-                    afterId,
+                    pointerId,
                     PageRequest.of(0, batchSize));
-            if (paymentIds.isEmpty()) {
-                return;
-            }
-            for (UUID paymentId : paymentIds) {
+
+            for (UUID outDatedPaymentId : outdatedPaymentsList) {
                 try {
-                    reconcilePayment(paymentId, deadline, gateway);
+                    reconcilePayment(outDatedPaymentId, deadline, gateway);
                 } catch (RuntimeException reconciliationFailure) {
                     logger.warn("Could not reconcile payment {}; it will be reconsidered on the next run.",
-                            paymentId, reconciliationFailure);
+                            outDatedPaymentId, reconciliationFailure);
                 }
             }
-            // Move beyond failures and unchanged payments as well as completed payments.
-            afterId = paymentIds.get(paymentIds.size() - 1);
-        }
+
+            if (!outdatedPaymentsList.isEmpty()) {
+                pointerId = outdatedPaymentsList.getLast();
+            }
+        } while (!outdatedPaymentsList.isEmpty());
     }
 
     private void reconcilePayment(UUID paymentId, Instant deadline, PaymentProviderGateway gateway) {
         PaymentAttemptEntity paymentSnapshot = readTransaction
                 .execute(status -> paymentRepository.findById(paymentId).orElse(null));
+
         if (paymentSnapshot == null || paymentSnapshot.getStatus() != PaymentStatus.PROCESSING
                 || paymentSnapshot.getUpdatedAt().isAfter(deadline)) {
             return;
@@ -116,22 +119,28 @@ public class PaymentReconciliationJob {
                 paymentSnapshot.getCurrency());
         // The provider call runs after the read transaction has finished, without holding database locks.
         PaymentProviderResult providerResult = gateway.lookupPayment(paymentLookup);
+
         if (!hasConfirmedOutcome(providerResult)) {
             return;
         }
 
         outcomeTransaction.executeWithoutResult(status -> {
             var currentPayment = paymentRepository.findById(paymentId).orElse(null);
+
             if (currentPayment == null || currentPayment.getStatus() != PaymentStatus.PROCESSING) {
                 return;
             }
+
             // Re-read after the remote lookup; @Version also protects changes that race with this transaction.
             switch (providerResult.outcome()) {
                 case SUCCEEDED ->
-                    paymentAttemptTransitionService.markAsSucceeded(currentPayment.getOrderId(), paymentId,
-                            providerResult.providerRef());
-                case FAILED -> paymentAttemptTransitionService.markAsFailed(currentPayment.getOrderId(), paymentId,
-                        providerResult.failureCode(), providerResult.failureMessage());
+                    paymentAttemptTransitionService.markAsSucceeded(
+                            currentPayment.getOrderId(), paymentId, providerResult.providerRef());
+                case FAILED -> paymentAttemptTransitionService.markAsFailed(
+                        currentPayment.getOrderId(),
+                        paymentId,
+                        providerResult.failureCode(),
+                        providerResult.failureMessage());
                 case CANCELLED ->
                     paymentAttemptTransitionService.markAsCancelled(currentPayment.getOrderId(), paymentId);
                 default -> throw new IllegalStateException("Provider outcome is not terminal.");
