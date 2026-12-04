@@ -52,6 +52,17 @@ public final class StripeWebhookFixtures {
         return webhookEvent;
     }
 
+    public static ObjectNode failedAsyncEvent(UUID paymentId, String checkoutId) throws IOException {
+        String payload = readWebhookPayload("checkout-session-async-payment-failed.json");
+        ObjectNode webhookEvent = (ObjectNode) OBJECT_MAPPER.readTree(payload);
+        webhookEvent.put("api_version", Stripe.API_VERSION);
+        ObjectNode checkoutSession = (ObjectNode) webhookEvent.at("/data/object");
+        checkoutSession.put("id", checkoutId);
+        ObjectNode metadata = (ObjectNode) checkoutSession.get("metadata");
+        metadata.put("paymentAttemptId", paymentId.toString());
+        return webhookEvent;
+    }
+
     public static String signPayload(String payload, String webhookSecret) throws GeneralSecurityException {
         return signPayload(payload, webhookSecret, Instant.now().getEpochSecond());
     }

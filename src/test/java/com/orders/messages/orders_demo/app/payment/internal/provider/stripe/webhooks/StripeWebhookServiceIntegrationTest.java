@@ -4,6 +4,7 @@ import static com.orders.messages.orders_demo.app.payment.internal.provider.stri
 import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.signPayload;
 import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.succeededPaymentEvent;
 import static org.assertj.core.api.Assertions.assertThat;
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.failedAsyncEvent;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.math.BigDecimal;
@@ -418,6 +419,148 @@ class StripeWebhookServiceIntegrationTest extends PostgresContainer {
         assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
                 .hasMessage("Webhook paymentAttemptId must be a valid UUID.");
         assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @Test
+    void shouldRecordAsyncFailureRestoreReservedStockAndKeepOrderItems() throws Exception {
+        associateCheckout();
+        String payload = failedAsyncEvent(paymentId, CHECKOUT_ID).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+
+        assertAsyncFailurePersisted();
+    }
+
+    @Test
+    void shouldAcceptRepeatedAsyncFailureWithoutChangingVersionsOrRestoringStockTwice() throws Exception {
+        associateCheckout();
+        String payload = failedAsyncEvent(paymentId, CHECKOUT_ID).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+        assertAsyncFailurePersisted();
+    }
+
+    @Test
+    void shouldRejectAsyncFailureForAnotherSessionWithoutChangingCheckout() throws Exception {
+        associateCheckout();
+        String payload = failedAsyncEvent(paymentId, "cs_another_checkout").toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Checkout session does not match the payment attempt.");
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @Test
+    void shouldRejectAsyncFailureAfterSuccessWithoutRestoringStock() throws Exception {
+        associateCheckout();
+        String payload = failedAsyncEvent(paymentId, CHECKOUT_ID).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        paymentAttemptTransitionService.markAsSucceeded(orderId, paymentId, PROVIDER_REF);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidPaymentStateException.class);
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+        assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(8L);
+        assertThat(paymentAttemptRepository.findById(paymentId).orElseThrow().getFailureCode()).isNull();
+    }
+
+    @Test
+    void shouldRejectAsyncFailureAfterCancellationWithoutRestoringStockAgain() throws Exception {
+        associateCheckout();
+        String payload = failedAsyncEvent(paymentId, CHECKOUT_ID).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        paymentAttemptTransitionService.markAsCancelled(orderId, paymentId);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidPaymentStateException.class);
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+        assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(10L);
+    }
+
+    @Test
+    void shouldRejectAsyncFailureWhenPreviousFailureDetailsDifferWithoutChangingCheckout() throws Exception {
+        associateCheckout();
+        String payload = failedAsyncEvent(paymentId, CHECKOUT_ID).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402, "Another recorded failure.");
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidPaymentStateException.class);
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+        assertThat(paymentAttemptRepository.findById(paymentId).orElseThrow().getFailureMessage())
+                .isEqualTo("Another recorded failure.");
+    }
+
+    @Test
+    void shouldRollBackAsyncFailureAndStockRestorationWhenOrderCannotReturnToPending() throws Exception {
+        associateCheckout();
+        String payload = failedAsyncEvent(paymentId, CHECKOUT_ID).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        transactionTemplate.executeWithoutResult(transactionStatus ->
+                orderRepository.findById(orderId).orElseThrow().markAsPending());
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidOrderStateException.class);
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+        var persistedPayment = paymentAttemptRepository.findById(paymentId).orElseThrow();
+        assertThat(persistedPayment.getFailureCode()).isNull();
+        assertThat(persistedPayment.getFailureMessage()).isNull();
+    }
+
+    @Test
+    void shouldIgnoreRetryablePaymentIntentFailureWithoutReleasingReservation() throws Exception {
+        var webhookEvent = succeededPaymentEvent(paymentId);
+        webhookEvent.put("type", "payment_intent.payment_failed");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    private void assertAsyncFailurePersisted() {
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            entityManager.clear();
+            var payment = paymentAttemptRepository.findById(paymentId).orElseThrow();
+            var order = orderRepository.findById(orderId).orElseThrow();
+            assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
+            assertThat(payment.getFailureCode()).isEqualTo(402);
+            assertThat(payment.getFailureMessage()).isEqualTo("Stripe asynchronous payment failed.");
+            assertThat(payment.getProviderCheckoutId()).isEqualTo(CHECKOUT_ID);
+            assertThat(payment.getProviderRef()).isNull();
+            assertThat(payment.getAmount()).isEqualByComparingTo("246.00");
+            assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(order.getAmountTotal()).isEqualByComparingTo("246.00");
+            assertThat(order.getItems()).hasSize(1);
+            assertThat(order.getItems().getFirst().getQuantity()).isEqualTo(2L);
+            assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(10L);
+            assertThat(paymentAttemptRepository.findByOrderId(orderId)).hasSize(1);
+        });
     }
 
     private void associateCheckout() {

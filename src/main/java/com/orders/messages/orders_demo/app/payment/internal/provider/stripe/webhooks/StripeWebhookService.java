@@ -25,6 +25,9 @@ import com.stripe.net.Webhook;
 @Service
 public class StripeWebhookService {
 
+    private static final int ASYNC_PAYMENT_FAILURE_CODE = 402;
+    private static final String ASYNC_PAYMENT_FAILURE_MESSAGE = "Stripe asynchronous payment failed.";
+
     private final StripeProperties stripeProperties;
     private final PaymentAttemptRepository paymentAttemptRepository;
     private final PaymentAttemptTransitionService paymentAttemptTransitionService;
@@ -46,9 +49,25 @@ public class StripeWebhookService {
         switch (event.getType()) {
             case "payment_intent.succeeded" -> handleOnSuccess(event);
             case "checkout.session.expired" -> handleOnExpire(event);
+            case "checkout.session.async_payment_failed" -> handleOnFailure(event);
             default -> {
             }
         }
+    }
+
+    private void handleOnFailure(Event event) {
+        var session = obtainValidatedPaymentSession(event);
+        var persistedPayment = obtainValidatedPersistedPayment(session);
+
+        if (!session.getId().equals(persistedPayment.getProviderCheckoutId())) {
+            throw new InvalidPaymentStateException("Checkout session does not match the payment attempt.");
+        }
+
+        paymentAttemptTransitionService.markAsFailed(
+                persistedPayment.getOrderId(),
+                persistedPayment.getId(),
+                ASYNC_PAYMENT_FAILURE_CODE,
+                ASYNC_PAYMENT_FAILURE_MESSAGE);
     }
 
     private void handleOnExpire(Event event) {

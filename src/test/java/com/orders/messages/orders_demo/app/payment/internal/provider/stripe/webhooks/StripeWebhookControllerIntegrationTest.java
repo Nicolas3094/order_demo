@@ -4,6 +4,7 @@ import static com.orders.messages.orders_demo.app.payment.internal.provider.stri
 import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.signPayload;
 import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.succeededPaymentEvent;
 import static org.assertj.core.api.Assertions.assertThat;
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.failedAsyncEvent;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -396,6 +397,59 @@ class StripeWebhookControllerIntegrationTest extends PostgresContainer {
 
         webhookResult.andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("Webhook metadata must contain a paymentAttemptId."));
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+    }
+
+    @Test
+    void shouldAcceptSignedAsyncFailureWithoutBearerTokenAndPersistFailure() throws Exception {
+        associateCheckout();
+        String payload = failedAsyncEvent(paymentId, CHECKOUT_ID).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+
+        var webhookResult = performWebhook(payload, signatureHeader);
+
+        webhookResult.andExpect(status().isOk()).andExpect(content().string(""));
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            entityManager.clear();
+            var payment = paymentAttemptRepository.findById(paymentId).orElseThrow();
+            var order = orderRepository.findById(orderId).orElseThrow();
+            assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
+            assertThat(payment.getFailureCode()).isEqualTo(402);
+            assertThat(payment.getFailureMessage()).isEqualTo("Stripe asynchronous payment failed.");
+            assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(10L);
+        });
+    }
+
+    @Test
+    void shouldAcknowledgeRepeatedAsyncFailureWith200WithoutRepeatingEffects() throws Exception {
+        associateCheckout();
+        String payload = failedAsyncEvent(paymentId, CHECKOUT_ID).toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        performWebhook(payload, signatureHeader).andExpect(status().isOk());
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        var webhookResult = performWebhook(payload, signatureHeader);
+
+        webhookResult.andExpect(status().isOk()).andExpect(content().string(""));
+        assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
+        assertThat(paymentAttemptRepository.findById(paymentId).orElseThrow().getFailureMessage())
+                .isEqualTo("Stripe asynchronous payment failed.");
+    }
+
+    @Test
+    void shouldRejectAsyncFailureForAnotherSessionWith409WithoutChangingCheckout() throws Exception {
+        associateCheckout();
+        String payload = failedAsyncEvent(paymentId, "cs_another_checkout").toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        var initialCheckoutState = readCheckoutState(paymentId);
+
+        var webhookResult = performWebhook(payload, signatureHeader);
+
+        webhookResult.andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.message").value("Checkout session does not match the payment attempt."));
         assertThat(readCheckoutState(paymentId)).isEqualTo(initialCheckoutState);
     }
 

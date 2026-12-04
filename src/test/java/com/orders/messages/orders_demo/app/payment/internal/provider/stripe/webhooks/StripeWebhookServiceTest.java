@@ -1,8 +1,6 @@
 package com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks;
 
-import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.expiredCheckoutEvent;
-import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.signPayload;
-import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.succeededPaymentEvent;
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.*;
@@ -546,6 +544,112 @@ class StripeWebhookServiceTest {
 
         assertThat(webhookFailure).isSameAs(cancellationFailure);
         verify(paymentAttemptTransitionService).markAsCancelled(orderId, paymentId);
+        verifyNoInteractions(stripeAmountConverter);
+    }
+
+    /*
+     * async_payment_failed
+     */
+
+    @Test
+    void handleWebhookEvent_WhenMatchingAsyncPaymentFails_ShouldDelegateFailure() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        var webhookEvent = failedAsyncEvent(paymentId, CHECKOUT_ID);
+        var persistedPayment = createPaymentAttempt(paymentId, orderId, PaymentProvider.STRIPE);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+
+        verify(paymentAttemptTransitionService).markAsFailed(
+                orderId,
+                paymentId,
+                402,
+                "Stripe asynchronous payment failed.");
+        verifyNoMoreInteractions(paymentAttemptTransitionService);
+        verifyNoInteractions(stripeAmountConverter);
+
+    }
+
+    @Test
+    void handleWebhookEvent_WhenAsyncFailureIsRepeated_ShouldDelegateSameFailureDetails() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        var webhookEvent = failedAsyncEvent(paymentId, CHECKOUT_ID);
+        var persistedPayment = createPaymentAttempt(paymentId, orderId, PaymentProvider.STRIPE);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+
+        verify(paymentAttemptTransitionService, times(2)).markAsFailed(
+                orderId, paymentId, 402, "Stripe asynchronous payment failed.");
+        verifyNoMoreInteractions(paymentAttemptTransitionService);
+        verifyNoInteractions(stripeAmountConverter);
+    }
+
+    @Test
+    void handleWebhookEvent_WhenAsyncFailureSessionDoesNotMatch_ShouldRejectWithoutEffects() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        var webhookEvent = failedAsyncEvent(paymentId, CHECKOUT_ID);
+        var persistedPayment = createPaymentAttempt(paymentId, orderId, PaymentProvider.STRIPE);
+        paymentIntentData(webhookEvent).put("id", "cs_another_checkout");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Checkout session does not match the payment attempt.");
+        verifyNoInteractions(paymentAttemptTransitionService, stripeAmountConverter);
+    }
+
+    @Test
+    void handleWebhookEvent_WhenAsyncFailureDoesNotContainSession_ShouldRejectWithoutEffects() throws Exception {
+        var webhookEvent = failedAsyncEvent(UUID.randomUUID(), CHECKOUT_ID);
+        paymentIntentData(webhookEvent).put("object", "payment_intent");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(IllegalStateException.class)
+                .hasMessage("Expected a Session for checkout.session.async_payment_failed.");
+        verifyNoInteractions(paymentAttemptRepository, paymentAttemptTransitionService, stripeAmountConverter);
+    }
+
+    @Test
+    void handleWebhookEvent_WhenAsyncFailureTransitionFails_ShouldPropagateFailure() throws Exception {
+        UUID paymentId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        var webhookEvent = failedAsyncEvent(paymentId, CHECKOUT_ID);
+        var persistedPayment = createPaymentAttempt(paymentId, orderId, PaymentProvider.STRIPE);
+        var transitionFailure = new InvalidPaymentStateException("Payment already succeeded.");
+        when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
+        when(paymentAttemptTransitionService.markAsFailed(orderId, paymentId, 402,
+                "Stripe asynchronous payment failed.")).thenThrow(transitionFailure);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isSameAs(transitionFailure);
+        verify(paymentAttemptTransitionService).markAsFailed(orderId, paymentId, 402,
+                "Stripe asynchronous payment failed.");
         verifyNoInteractions(stripeAmountConverter);
     }
 

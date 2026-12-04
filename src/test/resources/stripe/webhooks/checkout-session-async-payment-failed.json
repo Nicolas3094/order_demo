@@ -1,0 +1,18 @@
+{
+  "id": "evt_test_async_payment_failed",
+  "object": "event",
+  "api_version": "SDK_API_VERSION",
+  "type": "checkout.session.async_payment_failed",
+  "data": {
+    "object": {
+      "id": "cs_test_async_payment_failed",
+      "object": "checkout.session",
+      "status": "complete",
+      "payment_status": "unpaid",
+      "payment_intent": "pi_test_async_payment_failed",
+      "metadata": {
+        "paymentAttemptId": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    }
+  }
+}
