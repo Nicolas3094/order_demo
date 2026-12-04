@@ -18,8 +18,10 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
@@ -30,12 +32,17 @@ import com.orders.messages.orders_demo.app.PostgresContainer;
 import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
+import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerStatus;
 
 @AutoConfigureMockMvc
+@SpringBootTest
 public class AuthControllerIntegrationTest extends PostgresContainer {
+    @MockitoBean
+    private EmailVerificationEmailSender emailVerificationEmailSender;
+
 
     private final List<UUID> accountIds = new ArrayList<>();
     private final List<UUID> customerIds = new ArrayList<>();

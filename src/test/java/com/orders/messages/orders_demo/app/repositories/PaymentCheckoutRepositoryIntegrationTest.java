@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,10 +19,15 @@ import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptReposi
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
 
 @Transactional
+@SpringBootTest
 class PaymentCheckoutRepositoryIntegrationTest extends PostgresContainer {
+    @Autowired
+    private EntityManager entityManager;
+
     @Autowired
     private PaymentAttemptRepository paymentRepository;
 

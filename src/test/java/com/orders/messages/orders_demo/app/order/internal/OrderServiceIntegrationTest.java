@@ -1,5 +1,8 @@
 package com.orders.messages.orders_demo.app.order.internal;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,9 +13,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -20,6 +20,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
@@ -38,7 +39,9 @@ import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 // Consumer<OrderService> y recibir orderService al ejecutar cada test.
 // PER_CLASS comparte la instancia y sus listas de IDs entre todas las pruebas.
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@SpringBootTest
 public class OrderServiceIntegrationTest extends PostgresContainer {
+
     @Autowired
     private TransactionTemplate transactionTemplate;
     @Autowired

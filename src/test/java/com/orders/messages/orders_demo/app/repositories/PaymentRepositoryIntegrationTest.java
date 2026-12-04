@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,10 +25,15 @@ import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
 
 @Transactional
+@SpringBootTest
 class PaymentRepositoryIntegrationTest extends PostgresContainer {
+    @Autowired
+    private EntityManager entityManager;
+
     @Autowired
     private PaymentAttemptRepository paymentRepository;
 

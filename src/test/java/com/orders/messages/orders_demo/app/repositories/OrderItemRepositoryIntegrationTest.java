@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,8 +21,14 @@ import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderItemRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 
+import jakarta.persistence.EntityManager;
+
 @Transactional
+@SpringBootTest
 class OrderItemRepositoryIntegrationTest extends PostgresContainer {
+    @Autowired
+    private EntityManager entityManager;
+
     @Autowired
     private OrderItemRepository orderItemRepository;
     @Autowired

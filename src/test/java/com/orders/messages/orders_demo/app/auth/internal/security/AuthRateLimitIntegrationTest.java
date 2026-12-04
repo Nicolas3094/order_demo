@@ -21,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -39,10 +40,15 @@ import com.orders.messages.orders_demo.app.auth.internal.AccessTokenRepository;
 import com.orders.messages.orders_demo.app.auth.internal.AuthService;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 
 @AutoConfigureMockMvc
+@SpringBootTest
 class AuthRateLimitIntegrationTest extends PostgresContainer {
+    @MockitoBean
+    private EmailVerificationEmailSender emailVerificationEmailSender;
+
     private static final Instant FIXED_TIME = Instant.parse("2030-01-01T12:00:00Z");
     private static final String PASSWORD = "correct-test-password";
     private static final String WRONG_PASSWORD = "incorrect-test-password";

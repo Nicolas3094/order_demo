@@ -1,5 +1,11 @@
 package com.orders.messages.orders_demo.app.auth.internal;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mockingDetails;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -8,18 +14,14 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mockingDetails;
-
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -28,11 +30,20 @@ import com.orders.messages.orders_demo.app.auth.api.ChangePasswordRequest;
 import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidCredentialsException;
+import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerStatus;
 
+import jakarta.persistence.EntityManager;
+
+@SpringBootTest
 class AuthServiceIntegrationTest extends PostgresContainer {
+    @Autowired
+    private EntityManager entityManager;
+    @MockitoBean
+    private EmailVerificationEmailSender emailVerificationEmailSender;
+
 
     @Autowired
     private AuthService authService;

@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.context.TestPropertySource;
@@ -44,12 +45,21 @@ import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAt
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
+import jakarta.persistence.EntityManager;
+
 @Import(StripeHttpTestConfiguration.class)
 @TestPropertySource(properties = {
         "payments.reconciliation.initial-delay=3600000",
         "payments.expiration.initial-delay=3600000"
 })
+@SpringBootTest(properties = {
+        "payments.stripe.success-url=http://localhost:3000/checkout/success",
+        "payments.stripe.cancel-url=http://localhost:3000/checkout/cancel"
+})
 class PaymentCheckoutRecoveryIntegrationTest extends PostgresContainer {
+    @Autowired
+    private EntityManager entityManager;
+
     private static final String CHECKOUT_ID = "cs_test_recovery";
     private static final String CHECKOUT_URL = "https://checkout.stripe.test/recovery";
     @Autowired

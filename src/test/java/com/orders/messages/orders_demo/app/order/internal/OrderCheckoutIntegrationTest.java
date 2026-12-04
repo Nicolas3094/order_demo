@@ -1,33 +1,33 @@
 package com.orders.messages.orders_demo.app.order.internal;
 
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
-
-import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
-
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.support.TransactionTemplate;
-
-import static org.assertj.core.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orders.messages.orders_demo.app.PostgresContainer;
@@ -37,6 +37,7 @@ import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderItemRequest;
@@ -54,10 +55,21 @@ import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAt
 import com.orders.messages.orders_demo.app.product.api.CreateProductRequest;
 import com.orders.messages.orders_demo.app.product.api.ProductResponse;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
+import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
 
 @AutoConfigureMockMvc
 @Import(AdminHttpTestConfiguration.class)
+@SpringBootTest(properties = {
+        "payments.stripe.success-url=http://localhost:3000/checkout/success",
+        "payments.stripe.cancel-url=http://localhost:3000/checkout/cancel"
+})
 class OrderCheckoutIntegrationTest extends PostgresContainer {
+    @MockitoBean
+    private EmailVerificationEmailSender emailVerificationEmailSender;
+    private static final AtomicInteger NEXT_CLIENT_ADDRESS = new AtomicInteger();
+    private final String testClientAddress = "2001:db8::"
+            + Integer.toHexString(NEXT_CLIENT_ADDRESS.incrementAndGet());
+
 
     @Autowired
     private ObjectMapper objectMapper;
@@ -540,4 +552,10 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
                 .build();
     }
 
+    private RequestPostProcessor fromTestClient() {
+        return request -> {
+            request.setRemoteAddr(testClientAddress);
+            return request;
+        };
+    }
 }

@@ -20,8 +20,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -32,11 +34,16 @@ import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
 import com.orders.messages.orders_demo.app.auth.api.LoginResponse;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
+import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerStatus;
 
 @AutoConfigureMockMvc
+@SpringBootTest
 class AuthLogoutIntegrationTest extends PostgresContainer {
+    @MockitoBean
+    private EmailVerificationEmailSender emailVerificationEmailSender;
+
     private static final String PASSWORD = "strong-test-password";
     private static final String LOGOUT_PATH = "/api/v1/auth/logout";
     private static final String LOGOUT_ALL_PATH = "/api/v1/auth/logout-all";

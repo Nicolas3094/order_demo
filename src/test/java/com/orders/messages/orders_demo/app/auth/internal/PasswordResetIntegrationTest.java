@@ -28,6 +28,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -40,6 +41,7 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -49,6 +51,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -59,12 +62,20 @@ import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.api.ResetPasswordRequest;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidPasswordResetTokenException;
+import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.auth.internal.mail.PasswordResetEmailSender;
 import com.orders.messages.orders_demo.app.auth.internal.mail.PasswordResetRequested;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 
 @AutoConfigureMockMvc
+@SpringBootTest
 class PasswordResetIntegrationTest extends PostgresContainer {
+    @MockitoBean
+    private EmailVerificationEmailSender emailVerificationEmailSender;
+    private static final AtomicInteger NEXT_CLIENT_ADDRESS = new AtomicInteger();
+    private final String testClientAddress = "2001:db8::"
+            + Integer.toHexString(NEXT_CLIENT_ADDRESS.incrementAndGet());
+
     private static final Instant FIXED_TIME = Instant.parse("2030-01-01T12:00:00Z");
     private static final String PASSWORD = "current-test-password";
     private static final String NEW_PASSWORD = "new-secure-test-password";
@@ -450,5 +461,11 @@ class PasswordResetIntegrationTest extends PostgresContainer {
                 Arguments.of(new ResetPasswordRequest("token", " ")),
                 Arguments.of(new ResetPasswordRequest("token", "a".repeat(11))),
                 Arguments.of(new ResetPasswordRequest("token", "a".repeat(129))));
+    }
+    private RequestPostProcessor fromTestClient() {
+        return request -> {
+            request.setRemoteAddr(testClientAddress);
+            return request;
+        };
     }
 }

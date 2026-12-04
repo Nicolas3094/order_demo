@@ -1,14 +1,15 @@
 package com.orders.messages.orders_demo.app.repositories;
 
-import java.util.UUID;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,8 +21,14 @@ import com.orders.messages.orders_demo.app.auth.internal.UserRole;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 
+import jakarta.persistence.EntityManager;
+
 @Transactional
+@SpringBootTest
 class UserAccountRepositoryIntegrationTest extends PostgresContainer {
+    @Autowired
+    private EntityManager entityManager;
+
     private static final String PASSWORD_HASH = "encoded-password-hash";
 
     @Autowired

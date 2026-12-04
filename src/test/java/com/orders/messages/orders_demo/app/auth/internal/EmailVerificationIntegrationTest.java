@@ -31,6 +31,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +41,7 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -47,6 +49,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -57,6 +60,7 @@ import com.orders.messages.orders_demo.app.auth.api.ResetPasswordRequest;
 import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
 import com.orders.messages.orders_demo.app.auth.api.VerifyEmailRequest;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidEmailVerificationTokenException;
+import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationRequested;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
@@ -74,7 +78,17 @@ import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
 @AutoConfigureMockMvc
+@SpringBootTest(properties = {
+        "payments.stripe.success-url=http://localhost:3000/checkout/success",
+        "payments.stripe.cancel-url=http://localhost:3000/checkout/cancel"
+})
 class EmailVerificationIntegrationTest extends PostgresContainer {
+    @MockitoBean
+    private EmailVerificationEmailSender emailVerificationEmailSender;
+    private static final AtomicInteger NEXT_CLIENT_ADDRESS = new AtomicInteger();
+    private final String testClientAddress = "2001:db8::"
+            + Integer.toHexString(NEXT_CLIENT_ADDRESS.incrementAndGet());
+
     private static final Instant FIXED_TIME = Instant.parse("2030-01-01T12:00:00Z");
     private static final String PASSWORD = "current-test-password";
     private static final String VERIFY_PATH = "/api/v1/auth/verify-email";
@@ -506,5 +520,11 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
             orderIds.add(order.getId());
             return order.getId();
         });
+    }
+    private RequestPostProcessor fromTestClient() {
+        return request -> {
+            request.setRemoteAddr(testClientAddress);
+            return request;
+        };
     }
 }

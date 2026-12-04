@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -34,14 +35,16 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderItemRequest;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderRequest;
-import com.orders.messages.orders_demo.app.order.api.OrderResponse;
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeQuantityRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeUnitPriceRequest;
+import com.orders.messages.orders_demo.app.order.api.OrderResponse;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
 @AutoConfigureMockMvc
+@SpringBootTest
 class OrderAccessIntegrationTest extends PostgresContainer {
+
     private static final BigDecimal UNIT_PRICE = new BigDecimal("10.00");
     private static final String ACCESS_DENIED_MESSAGE =
             "You do not have permission to access this customer's resources.";

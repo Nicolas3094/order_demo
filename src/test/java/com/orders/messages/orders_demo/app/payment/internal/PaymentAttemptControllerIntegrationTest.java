@@ -1,34 +1,27 @@
 package com.orders.messages.orders_demo.app.payment.internal;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.hamcrest.Matchers.containsInAnyOrder;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-
-import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
-import com.stripe.StripeClient;
-import com.stripe.model.checkout.Session;
-import com.stripe.service.CheckoutService;
-import com.stripe.service.V1Services;
-import com.stripe.service.checkout.SessionService;
-
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -44,8 +37,6 @@ import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
 import com.orders.messages.orders_demo.app.auth.internal.UserRole;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
-import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
-import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.internal.*;
@@ -54,10 +45,27 @@ import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProv
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutRequest;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
+import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
+import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
+import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
+import com.stripe.StripeClient;
+import com.stripe.model.checkout.Session;
+import com.stripe.service.CheckoutService;
+import com.stripe.service.V1Services;
+import com.stripe.service.checkout.SessionService;
+
+import jakarta.persistence.EntityManager;
 
 @AutoConfigureMockMvc
 @Import(AdminHttpTestConfiguration.class)
+@SpringBootTest(properties = {
+        "payments.stripe.success-url=http://localhost:3000/checkout/success",
+        "payments.stripe.cancel-url=http://localhost:3000/checkout/cancel"
+})
 class PaymentAttemptControllerIntegrationTest extends PostgresContainer {
+    @Autowired
+    private EntityManager entityManager;
+
     @Autowired
     private MockMvc mockMvc;
     @Autowired

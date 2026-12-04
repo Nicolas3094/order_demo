@@ -1,10 +1,10 @@
 package com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks;
 
 import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.expiredCheckoutEvent;
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.failedAsyncEvent;
 import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.signPayload;
 import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.succeededPaymentEvent;
 import static org.assertj.core.api.Assertions.assertThat;
-import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.failedAsyncEvent;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.math.BigDecimal;
@@ -20,6 +20,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -47,8 +48,14 @@ import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAt
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
+import jakarta.persistence.EntityManager;
+
 @TestPropertySource(properties = "payments.stripe.webhook-secret=whsec_integration_test")
+@SpringBootTest
 class StripeWebhookServiceIntegrationTest extends PostgresContainer {
+    @Autowired
+    private EntityManager entityManager;
+
     private static final String WEBHOOK_SECRET = "whsec_integration_test";
     private static final String CHECKOUT_ID = "cs_test_expired";
     private static final String PROVIDER_REF = "pi_test_success";

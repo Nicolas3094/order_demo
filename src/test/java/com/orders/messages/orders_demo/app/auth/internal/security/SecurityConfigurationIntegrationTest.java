@@ -19,8 +19,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -33,10 +35,15 @@ import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
 import com.orders.messages.orders_demo.app.auth.internal.AccessTokenEntity;
 import com.orders.messages.orders_demo.app.auth.internal.AccessTokenRepository;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 
 @AutoConfigureMockMvc
+@SpringBootTest
 class SecurityConfigurationIntegrationTest extends PostgresContainer {
+    @MockitoBean
+    private EmailVerificationEmailSender emailVerificationEmailSender;
+
     private static final String PASSWORD = "UnaClaveSegura123!";
     private static final String PRODUCTS_PATH = "/api/v1/products";
 

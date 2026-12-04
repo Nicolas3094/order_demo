@@ -21,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -50,8 +51,17 @@ import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.stripe.exception.ApiConnectionException;
 import com.stripe.exception.StripeException;
 
+import jakarta.persistence.EntityManager;
+
 @Timeout(40)
+@SpringBootTest(properties = {
+        "payments.stripe.success-url=http://localhost:3000/checkout/success",
+        "payments.stripe.cancel-url=http://localhost:3000/checkout/cancel"
+})
 class PaymentCheckoutIntegrationTest extends PostgresContainer {
+    @Autowired
+    private EntityManager entityManager;
+
 
     private static final String CHECKOUT_URL = "https://checkout.stripe.test/local";
 

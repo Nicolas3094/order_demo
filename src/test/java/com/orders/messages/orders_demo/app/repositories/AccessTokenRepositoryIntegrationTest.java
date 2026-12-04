@@ -1,14 +1,15 @@
 package com.orders.messages.orders_demo.app.repositories;
 
-import java.time.Instant;
-import java.util.UUID;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Instant;
+import java.util.UUID;
 
 import org.hibernate.Hibernate;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,8 +22,14 @@ import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 
+import jakarta.persistence.EntityManager;
+
 @Transactional
+@SpringBootTest
 class AccessTokenRepositoryIntegrationTest extends PostgresContainer {
+    @Autowired
+    private EntityManager entityManager;
+
     private static final String TOKEN_HASH = "a".repeat(64);
     private static final Instant EXPIRES_AT = Instant.parse("2030-01-01T12:30:00Z");
 

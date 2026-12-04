@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -42,13 +43,19 @@ import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.stripe.exception.ApiException;
 import com.stripe.exception.InvalidRequestException;
 
+import jakarta.persistence.EntityManager;
+
 /** Exercises cancellation with real database transactions and the Stripe SDK against a local HTTP server. */
 @Import(StripeHttpTestConfiguration.class)
 @TestPropertySource(properties = {
         "payments.reconciliation.initial-delay=3600000",
         "payments.expiration.initial-delay=3600000"
 })
+@SpringBootTest
 class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
+    @Autowired
+    private EntityManager entityManager;
+
 
     private static final String CHECKOUT_ID = "cs_test_cancellation";
     private static final String SESSION_PATH = "/v1/checkout/sessions/" + CHECKOUT_ID;

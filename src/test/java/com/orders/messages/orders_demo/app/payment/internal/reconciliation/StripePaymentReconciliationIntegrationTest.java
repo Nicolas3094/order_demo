@@ -11,6 +11,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -35,13 +36,22 @@ import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProv
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
+import jakarta.persistence.EntityManager;
+
 /** Connects the real scheduled-job entry point, Stripe gateway, HTTP SDK and PostgreSQL transactions. */
 @Import(StripeHttpTestConfiguration.class)
 @TestPropertySource(properties = {
         "payments.reconciliation.initial-delay=3600000",
         "payments.expiration.initial-delay=3600000"
 })
+@SpringBootTest(properties = {
+        "payments.stripe.success-url=http://localhost:3000/checkout/success",
+        "payments.stripe.cancel-url=http://localhost:3000/checkout/cancel"
+})
 class StripePaymentReconciliationIntegrationTest extends PostgresContainer {
+    @Autowired
+    private EntityManager entityManager;
+
     private static final String CHECKOUT_ID = "cs_test_reconciliation";
     private static final String INTENT_ID = "pi_test_reconciliation";
     private static final String SESSION_PATH = "/v1/checkout/sessions/" + CHECKOUT_ID;

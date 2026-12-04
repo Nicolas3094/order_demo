@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -56,7 +57,12 @@ import com.stripe.service.V1Services;
 import com.stripe.service.checkout.SessionService;
 
 @AutoConfigureMockMvc
+@SpringBootTest(properties = {
+        "payments.stripe.success-url=http://localhost:3000/checkout/success",
+        "payments.stripe.cancel-url=http://localhost:3000/checkout/cancel"
+})
 class PaymentAccessIntegrationTest extends PostgresContainer {
+
 
     private static final String BASE_PATH = "/api/v1/orders/{orderId}/payments";
     private static final BigDecimal UNIT_PRICE = new BigDecimal("123.00");

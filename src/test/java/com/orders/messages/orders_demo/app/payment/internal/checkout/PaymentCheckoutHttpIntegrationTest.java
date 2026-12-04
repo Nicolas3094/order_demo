@@ -19,12 +19,14 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -35,6 +37,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -64,6 +67,8 @@ import com.orders.messages.orders_demo.app.payment.internal.reconciliation.Payme
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 
+import jakarta.persistence.EntityManager;
+
 @AutoConfigureMockMvc
 @Import({ StripeHttpTestConfiguration.class, PaymentCheckoutHttpIntegrationTest.CheckoutClockConfiguration.class })
 @TestPropertySource(properties = {
@@ -71,7 +76,17 @@ import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
         "payments.reconciliation.initial-delay=3600000",
         "payments.expiration.initial-delay=3600000"
 })
+@SpringBootTest(properties = {
+        "payments.stripe.success-url=http://localhost:3000/checkout/success",
+        "payments.stripe.cancel-url=http://localhost:3000/checkout/cancel"
+})
 class PaymentCheckoutHttpIntegrationTest extends PostgresContainer {
+    @Autowired
+    private EntityManager entityManager;
+    private static final AtomicInteger NEXT_CLIENT_ADDRESS = new AtomicInteger();
+    private final String testClientAddress = "2001:db8::"
+            + Integer.toHexString(NEXT_CLIENT_ADDRESS.incrementAndGet());
+
 
     private static final String PASSWORD = "strong_password";
     private static final String CHECKOUT_ID = "cs_test_http_checkout";
@@ -651,4 +666,10 @@ class PaymentCheckoutHttpIntegrationTest extends PostgresContainer {
         }
     }
 
+    private RequestPostProcessor fromTestClient() {
+        return request -> {
+            request.setRemoteAddr(testClientAddress);
+            return request;
+        };
+    }
 }

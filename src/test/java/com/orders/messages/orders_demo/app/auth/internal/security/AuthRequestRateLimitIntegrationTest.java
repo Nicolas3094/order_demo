@@ -20,6 +20,7 @@ import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +33,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -46,6 +48,7 @@ import com.orders.messages.orders_demo.app.auth.internal.EmailVerificationTokenR
 import com.orders.messages.orders_demo.app.auth.internal.PasswordResetTokenRepository;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.auth.internal.mail.PasswordResetEmailSender;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 
@@ -55,6 +58,12 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
         "app.auth.rate-limit.max-token-attempts=2"
 })
 class AuthRequestRateLimitIntegrationTest extends PostgresContainer {
+    @MockitoBean
+    private EmailVerificationEmailSender emailVerificationEmailSender;
+    private static final AtomicInteger NEXT_CLIENT_ADDRESS = new AtomicInteger();
+    private final String testClientAddress = "2001:db8::"
+            + Integer.toHexString(NEXT_CLIENT_ADDRESS.incrementAndGet());
+
     private static final Instant FIXED_TIME = Instant.parse("2030-01-01T12:00:00Z");
     private static final String PASSWORD = "correct-test-password";
     private static final String AUTH_PATH = "/api/v1/auth";
@@ -305,5 +314,11 @@ class AuthRequestRateLimitIntegrationTest extends PostgresContainer {
 
     private String hashToken(String rawToken) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(StandardCharsets.UTF_8)));
+    }
+    private RequestPostProcessor fromTestClient() {
+        return request -> {
+            request.setRemoteAddr(testClientAddress);
+            return request;
+        };
     }
 }
