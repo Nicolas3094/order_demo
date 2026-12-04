@@ -44,6 +44,7 @@ import com.orders.messages.orders_demo.app.order.api.CreateOrderItemRequest;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemResponse;
 import com.orders.messages.orders_demo.app.order.api.OrderResponse;
+import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemRepository;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
@@ -69,7 +70,6 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
     private static final AtomicInteger NEXT_CLIENT_ADDRESS = new AtomicInteger();
     private final String testClientAddress = "2001:db8::"
             + Integer.toHexString(NEXT_CLIENT_ADDRESS.incrementAndGet());
-
 
     @Autowired
     private ObjectMapper objectMapper;

@@ -38,6 +38,7 @@ import com.orders.messages.orders_demo.app.order.api.CreateOrderRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeQuantityRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeUnitPriceRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderResponse;
+import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 

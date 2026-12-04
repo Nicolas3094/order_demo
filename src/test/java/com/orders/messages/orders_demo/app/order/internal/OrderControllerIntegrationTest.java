@@ -32,6 +32,8 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderResponse;
+import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemEntity;
+import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemRepository;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
@@ -133,7 +135,8 @@ class OrderControllerIntegrationTest extends PostgresContainer {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.id").value(id.toString()));
 
-        assertThat(orderRepository.findByCustomerId(customerId, org.springframework.data.domain.Pageable.unpaged())).hasSize(1);
+        assertThat(orderRepository.findByCustomerId(customerId, org.springframework.data.domain.Pageable.unpaged()))
+                .hasSize(1);
     }
 
     @ParameterizedTest
@@ -152,9 +155,11 @@ class OrderControllerIntegrationTest extends PostgresContainer {
                 .andExpect(jsonPath("$.amountTotal").value(246.00));
 
         transactionTemplate.executeWithoutResult(status -> {
-            var orders = orderRepository.findByCustomerId(customerId, org.springframework.data.domain.Pageable.unpaged());
+            var orders = orderRepository.findByCustomerId(customerId,
+                    org.springframework.data.domain.Pageable.unpaged());
             assertThat(orders).hasSize(1);
-            assertThat(orders.getContent().get(0).getItems()).extracting(OrderItemEntity::getId).containsExactly(itemId);
+            assertThat(orders.getContent().get(0).getItems()).extracting(OrderItemEntity::getId)
+                    .containsExactly(itemId);
         });
     }
 
@@ -169,7 +174,8 @@ class OrderControllerIntegrationTest extends PostgresContainer {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("The open order uses a different currency."));
 
-        var persisted = orderRepository.findByCustomerId(customerId, org.springframework.data.domain.Pageable.unpaged());
+        var persisted = orderRepository.findByCustomerId(customerId,
+                org.springframework.data.domain.Pageable.unpaged());
         assertThat(persisted).hasSize(1);
         assertThat(persisted.getContent().get(0).getId()).isEqualTo(id);
         assertThat(persisted.getContent().get(0).getCurrency()).isEqualTo(Currency.MXN);

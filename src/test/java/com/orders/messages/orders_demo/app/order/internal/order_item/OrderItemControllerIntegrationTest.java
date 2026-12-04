@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.order.internal;
+package com.orders.messages.orders_demo.app.order.internal.order_item;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -28,6 +28,9 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderItemRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeQuantityRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeUnitPriceRequest;
+import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
+import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
+import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
@@ -36,7 +39,6 @@ import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
 @Import(AdminHttpTestConfiguration.class)
 @SpringBootTest
 class OrderItemControllerIntegrationTest extends PostgresContainer {
-
 
     @Autowired
     private TransactionTemplate transactionTemplate;

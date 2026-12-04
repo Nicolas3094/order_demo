@@ -17,9 +17,9 @@ import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
-import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
-import com.orders.messages.orders_demo.app.order.internal.OrderItemRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
+import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemEntity;
+import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemRepository;
 
 import jakarta.persistence.EntityManager;
 

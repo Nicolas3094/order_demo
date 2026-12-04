@@ -1,8 +1,10 @@
-package com.orders.messages.orders_demo.app.order.internal;
+package com.orders.messages.orders_demo.app.order.internal.order_item;
 
 import java.math.BigDecimal;
 import java.util.Objects;
 import java.util.UUID;
+
+import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;

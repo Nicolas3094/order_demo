@@ -36,9 +36,9 @@ import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
-import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
+import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemEntity;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
@@ -355,7 +355,8 @@ class StripeWebhookControllerIntegrationTest extends PostgresContainer {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = " ")
-    void shouldRejectExpiredSessionWithIncompleteMetadataWith400WithoutChangingCheckout(String metadataValue) throws Exception {
+    void shouldRejectExpiredSessionWithIncompleteMetadataWith400WithoutChangingCheckout(String metadataValue)
+            throws Exception {
         associateCheckout();
         var webhookEvent = expiredCheckoutEvent(paymentId, CHECKOUT_ID);
         ObjectNode metadata = (ObjectNode) webhookEvent.at("/data/object/metadata");

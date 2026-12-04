@@ -17,6 +17,7 @@ import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrde
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderAlreadyCancelledException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderAlreadyExpiredException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderAlreadyPaidException;
+import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemEntity;
 
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
@@ -144,7 +145,7 @@ public class OrderEntity {
         recalculateAmountTotal();
     }
 
-    void recalculateAmountTotal() {
+    public void recalculateAmountTotal() {
         amountTotal = BigDecimal.ZERO;
 
         for (OrderItemEntity item : items) {

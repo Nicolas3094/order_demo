@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.order.internal;
+package com.orders.messages.orders_demo.app.order.internal.order_item;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -38,6 +38,7 @@ import com.orders.messages.orders_demo.app.order.api.OrderItemChangeQuantityRequ
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeUnitPriceRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemResponse;
 import com.orders.messages.orders_demo.app.order.api.OrderResponse;
+import com.orders.messages.orders_demo.app.order.internal.OrderService;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderItemStateException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderItemNotFoundException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;

@@ -26,11 +26,11 @@ import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.order.api.OrderData;
 import com.orders.messages.orders_demo.app.order.api.OrderResponse;
 import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
-import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
+import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemEntity;
 
 @ExtendWith(MockitoExtension.class)
 public class OrderInternalApiImplTest {
@@ -131,6 +131,7 @@ public class OrderInternalApiImplTest {
         assertEquals(ORDER_NOT_FOUND_MESSAGE, result.getMessage());
         verify(orderRepository, never()).save(any(OrderEntity.class));
     }
+
     @Test
     public void markAsPending_WhenOrderIsInProgress_ShouldMarkOrderPendingAndSave() {
         OrderEntity order = createOrderWithStatus(ORDER_ID, OrderStatus.PAYMENT_IN_PROGRESS);

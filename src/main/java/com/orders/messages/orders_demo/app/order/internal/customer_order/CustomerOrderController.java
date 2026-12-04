@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.order.internal;
+package com.orders.messages.orders_demo.app.order.internal.customer_order;
 
 import java.util.UUID;
 
@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.orders.messages.orders_demo.app.auth.api.AuthenticatedUser;
 import com.orders.messages.orders_demo.app.auth.internal.security.CustomerAccessPolicy;
 import com.orders.messages.orders_demo.app.order.api.OrderResponse;
+import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 
 @RestController
 @RequestMapping("/api/v1/customers/{customerId}/orders")

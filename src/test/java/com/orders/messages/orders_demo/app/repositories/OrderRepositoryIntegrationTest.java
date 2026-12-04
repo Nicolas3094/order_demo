@@ -21,9 +21,9 @@ import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
-import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
+import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemEntity;
 
 import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
@@ -33,7 +33,6 @@ import jakarta.transaction.Transactional;
 class OrderRepositoryIntegrationTest extends PostgresContainer {
     @Autowired
     private EntityManager entityManager;
-
 
     @Autowired
     private CustomerRepository customerRepository;

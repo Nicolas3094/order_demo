@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.order.internal;
+package com.orders.messages.orders_demo.app.order.internal.order_item;
 
 import java.util.List;
 import java.util.UUID;
@@ -21,6 +21,7 @@ import com.orders.messages.orders_demo.app.order.api.CreateOrderItemRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeQuantityRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeUnitPriceRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemResponse;
+import com.orders.messages.orders_demo.app.order.internal.OrderService;
 
 import jakarta.validation.Valid;
 

@@ -27,7 +27,6 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
-import com.orders.messages.orders_demo.app.order.internal.OrderItemEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
@@ -35,6 +34,7 @@ import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderAlread
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderAlreadyExpiredException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderAlreadyPaidException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
+import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemEntity;
 
 import jakarta.persistence.EntityManager;
 
@@ -302,7 +302,8 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
         UUID orderId = persistOrder(OrderStatus.PENDING_PAYMENT);
         Long initialVersion = readOrder(orderId).getVersion();
 
-        var orderItemResponses = transactionTemplate.execute(status -> orderInternalApi.getAllOrderItemsFromOrder(orderId));
+        var orderItemResponses = transactionTemplate
+                .execute(status -> orderInternalApi.getAllOrderItemsFromOrder(orderId));
 
         assertThat(orderItemResponses).hasSize(1);
         var orderItemResponse = orderItemResponses.get(0);

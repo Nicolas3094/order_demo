@@ -23,6 +23,8 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.internal.*;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.*;
+import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemEntity;
+import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemService;
 import com.orders.messages.orders_demo.app.payment.api.*;
 import com.orders.messages.orders_demo.app.payment.internal.cancellation.PaymentCancellationService;
 import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
@@ -38,7 +40,6 @@ import jakarta.persistence.EntityManager;
 class PaymentServiceIntegrationTest extends PostgresContainer {
     @Autowired
     private EntityManager entityManager;
-
 
     @Autowired
     private OrderItemService orderItemService;
