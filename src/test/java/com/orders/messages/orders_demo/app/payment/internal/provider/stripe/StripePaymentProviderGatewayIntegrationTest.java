@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.util.UUID;
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.failedAsyncEvent;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -34,11 +37,15 @@ class StripePaymentProviderGatewayIntegrationTest extends StripeTestBase {
     private PaymentProviderLookup paymentLookup;
     private String paymentIntentResponse;
     private int paymentIntentStatus;
+    private String eventsResponse;
+    private int eventsStatus;
     private final BlockingQueue<GatewayRequest> gatewayRequests = new LinkedBlockingQueue<>();
 
     @BeforeEach
     void configureLookupServer() {
         paymentIntentStatus = 200;
+        eventsStatus = 200;
+        eventsResponse = "{\"object\":\"list\",\"data\":[],\"has_more\":false,\"url\":\"/v1/events\"}";
         paymentIntentResponse = """
                 {"id":"pi_test_lookup","object":"payment_intent","status":"succeeded",
                  "amount":24600,"amount_received":24600,"currency":"mxn"}
@@ -48,7 +55,9 @@ class StripePaymentProviderGatewayIntegrationTest extends StripeTestBase {
                 exchange -> respondToStripeRequest(exchange, responseStatus, responseBody));
         stripeServer.createContext("/v1/payment_intents",
                 exchange -> respondToStripeRequest(exchange, paymentIntentStatus, paymentIntentResponse));
-        stripePaymentProviderGateway = new StripePaymentProviderGateway(stripeClient, new StripeAmountConverter());
+        stripeServer.createContext("/v1/events",
+                exchange -> respondToStripeRequest(exchange, eventsStatus, eventsResponse));
+        stripePaymentProviderGateway = new StripePaymentProviderGateway(stripeClient, new StripeAmountConverter(), new StripeAsyncPaymentFailureLookup(stripeClient));
         paymentLookup = new PaymentProviderLookup(PaymentProvider.STRIPE, CHECKOUT_ID, null,
                 new BigDecimal("246.00"), Currency.MXN);
     }
@@ -153,6 +162,68 @@ class StripePaymentProviderGatewayIntegrationTest extends StripeTestBase {
         assertThat(gatewayRequests).isEmpty();
     }
 
+    @Test
+    void shouldReadFailureEventsThroughSdkAndConfirmMatchingAsyncFailure() throws Exception {
+        responseBody = checkoutResponse("complete", "unpaid");
+        paymentIntentResponse = failedIntentResponse();
+        eventsResponse = failedEventList(CHECKOUT_ID, PAYMENT_INTENT_ID);
+
+        var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
+
+        assertThat(providerResult).isEqualTo(new PaymentProviderResult(
+                PaymentProviderOutcome.FAILED, null, 402, "Stripe asynchronous payment failed."));
+        assertThat(awaitStripeRequest().path()).isEqualTo(SESSION_PATH);
+        assertThat(awaitStripeRequest().path()).isEqualTo(INTENT_PATH);
+        var eventsRequest = awaitStripeRequest();
+        assertThat(eventsRequest.method()).isEqualTo("GET");
+        assertThat(eventsRequest.path()).isEqualTo("/v1/events");
+        assertThat(eventsRequest.form()).containsEntry("type", "checkout.session.async_payment_failed")
+                .containsEntry("limit", "100");
+        assertThat(gatewayRequests).isEmpty();
+    }
+
+    @Test
+    void shouldKeepReservationWhenFailureEventBelongsToAnotherIntent() throws Exception {
+        responseBody = checkoutResponse("complete", "unpaid");
+        paymentIntentResponse = failedIntentResponse();
+        eventsResponse = failedEventList(CHECKOUT_ID, "pi_another_intent");
+
+        var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
+
+        assertThat(providerResult.outcome()).isEqualTo(PaymentProviderOutcome.PENDING);
+        assertThat(awaitStripeRequest().path()).isEqualTo(SESSION_PATH);
+        assertThat(awaitStripeRequest().path()).isEqualTo(INTENT_PATH);
+        assertThat(awaitStripeRequest().path()).isEqualTo("/v1/events");
+        assertThat(gatewayRequests).isEmpty();
+    }
+
+    @Test
+    void shouldPreserveEventApiErrorWithoutReturningConfirmedFailure() throws Exception {
+        responseBody = checkoutResponse("complete", "unpaid");
+        paymentIntentResponse = failedIntentResponse();
+        eventsStatus = 500;
+        eventsResponse = providerError();
+
+        Throwable lookupFailure = catchThrowable(() -> stripePaymentProviderGateway.lookupPayment(paymentLookup));
+
+        assertThat(lookupFailure).isInstanceOf(PaymentProviderException.class).hasCauseInstanceOf(ApiException.class);
+    }
+
+    private String failedIntentResponse() {
+        return """
+                {"id":"pi_test_lookup","object":"payment_intent","status":"requires_payment_method",
+                 "amount":24600,"amount_received":0,"currency":"mxn"}
+                """;
+    }
+
+    private String failedEventList(String checkoutId, String intentId) throws Exception {
+        var failureEvent = failedAsyncEvent(UUID.randomUUID(), checkoutId);
+        ObjectNode checkoutData = (ObjectNode) failureEvent.at("/data/object");
+        checkoutData.put("payment_intent", intentId);
+        return "{\"object\":\"list\",\"data\":[%s],\"has_more\":false,\"url\":\"/v1/events\"}"
+                .formatted(failureEvent.toString());
+    }
+
     private String checkoutResponse(String checkoutStatus, String paymentStatus) {
         return """
                 {"id":"cs_test_lookup","object":"checkout.session","status":"%s",
@@ -170,7 +241,8 @@ class StripePaymentProviderGatewayIntegrationTest extends StripeTestBase {
         exchange.getRequestBody().readAllBytes();
         gatewayRequests.add(new GatewayRequest(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
                 exchange.getRequestHeaders().getFirst("Authorization"),
-                exchange.getRequestHeaders().getFirst("Idempotency-Key"), Map.of()));
+                exchange.getRequestHeaders().getFirst("Idempotency-Key"),
+                exchange.getRequestURI().getRawQuery() == null ? Map.of() : decodeForm(exchange.getRequestURI().getRawQuery())));
         byte[] responseBytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json");
         exchange.sendResponseHeaders(statusCode, responseBytes.length);

@@ -22,10 +22,13 @@ import com.stripe.model.checkout.Session;
 public class StripePaymentProviderGateway implements PaymentProviderGateway {
     private final StripeClient stripeClient;
     private final StripeAmountConverter stripeAmountConverter;
+    private final StripeAsyncPaymentFailureLookup asyncFailureLookup;
 
-    public StripePaymentProviderGateway(StripeClient stripeClient, StripeAmountConverter stripeAmountConverter) {
+    public StripePaymentProviderGateway(StripeClient stripeClient, StripeAmountConverter stripeAmountConverter,
+            StripeAsyncPaymentFailureLookup asyncFailureLookup) {
         this.stripeClient = stripeClient;
         this.stripeAmountConverter = stripeAmountConverter;
+        this.asyncFailureLookup = asyncFailureLookup;
     }
 
     /**
@@ -33,6 +36,8 @@ public class StripePaymentProviderGateway implements PaymentProviderGateway {
      * currency and any known provider reference. Only an expired, unpaid checkout confirms cancellation.
      * Missing identifiers, inconsistent responses and unrecognized states remain unknown; an unpaid
      * session or a retryable payment failure never releases stock through this gateway.
+     * A completed unpaid checkout can fail only after a matching async-failure event is found;
+     * the current intent must still indicate failure and match the local amount and currency.
      *
      * @param paymentLookup immutable values read from the local attempt
      * @return a confirmed outcome or a pending/unknown result for a later reconciliation
@@ -43,12 +48,15 @@ public class StripePaymentProviderGateway implements PaymentProviderGateway {
     @Override
     public PaymentProviderResult lookupPayment(PaymentProviderLookup paymentLookup) {
         Objects.requireNonNull(paymentLookup, "Payment lookup is required.");
+
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Payment provider lookup must run outside a database transaction.");
         }
+
         if (paymentLookup.provider() != PaymentProvider.STRIPE) {
             throw new InvalidPaymentStateException("Payment lookup is currently supported only for STRIPE.");
         }
+
         if (!StringUtils.hasText(paymentLookup.providerCheckoutId())) {
             return result(PaymentProviderOutcome.UNKNOWN);
         }
@@ -101,6 +109,14 @@ public class StripePaymentProviderGateway implements PaymentProviderGateway {
         }
 
         if (!"succeeded".equals(paymentIntent.getStatus())) {
+            if ("unpaid".equals(checkoutSession.getPaymentStatus())
+                    && ("requires_payment_method".equals(paymentIntent.getStatus())
+                            || "canceled".equals(paymentIntent.getStatus()))
+                    && matchesExpectedPayment(paymentLookup, paymentIntent.getAmount(), paymentIntent.getCurrency())
+                    && asyncFailureLookup.hasConfirmedAsyncFailure(checkoutSession.getId(), paymentIntentId)) {
+                return new PaymentProviderResult(PaymentProviderOutcome.FAILED, null,
+                        StripeAsyncPaymentFailure.CODE, StripeAsyncPaymentFailure.MESSAGE);
+            }
             return switch (paymentIntent.getStatus()) {
                 case "processing",
                         "requires_action",
@@ -125,6 +141,12 @@ public class StripePaymentProviderGateway implements PaymentProviderGateway {
         }
 
         return new PaymentProviderResult(PaymentProviderOutcome.SUCCEEDED, paymentIntentId, null, null);
+    }
+
+    private boolean matchesExpectedPayment(PaymentProviderLookup lookup, Long amount, String currency) {
+        return lookup.amount() != null && lookup.currency() != null && amount != null
+                && lookup.currency().name().equalsIgnoreCase(currency)
+                && amount == stripeAmountConverter.toMinorUnits(lookup.amount(), lookup.currency());
     }
 
     private PaymentProviderResult result(PaymentProviderOutcome outcome) {

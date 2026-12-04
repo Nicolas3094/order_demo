@@ -54,12 +54,15 @@ class StripePaymentProviderGatewayTest {
     @Mock
     private PaymentIntentService paymentIntentService;
 
+    @Mock
+    private StripeAsyncPaymentFailureLookup asyncFailureLookup;
+
     private StripePaymentProviderGateway stripePaymentProviderGateway;
     private PaymentProviderLookup paymentLookup;
 
     @BeforeEach
     void setUp() {
-        stripePaymentProviderGateway = new StripePaymentProviderGateway(stripeClient, new StripeAmountConverter());
+        stripePaymentProviderGateway = new StripePaymentProviderGateway(stripeClient, new StripeAmountConverter(), asyncFailureLookup);
         paymentLookup = new PaymentProviderLookup(PaymentProvider.STRIPE, CHECKOUT_ID, null,
                 new BigDecimal("246.00"), Currency.MXN);
     }
@@ -101,6 +104,7 @@ class StripePaymentProviderGatewayTest {
         assertThat(providerResult).isEqualTo(new PaymentProviderResult(
                 PaymentProviderOutcome.SUCCEEDED, PAYMENT_INTENT_ID, null, null));
         verify(paymentIntentService).retrieve(PAYMENT_INTENT_ID);
+        verifyNoInteractions(asyncFailureLookup);
     }
 
     @Test
@@ -401,6 +405,69 @@ class StripePaymentProviderGatewayTest {
         } finally {
             TransactionSynchronizationManager.setActualTransactionActive(originalTransactionState);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "requires_payment_method", "canceled" })
+    void lookupPayment_WhenMatchingAsyncFailureIsConfirmed_ShouldReturnNormalizedFailure(String intentStatus) throws Exception {
+        mockCheckoutService();
+        when(sessionService.retrieve(CHECKOUT_ID)).thenReturn(createCheckoutSession("complete", "unpaid"));
+        when(stripeV1Services.paymentIntents()).thenReturn(paymentIntentService);
+        var paymentIntent = createPaymentIntent(intentStatus);
+        paymentIntent.setAmount(24600L);
+        when(paymentIntentService.retrieve(PAYMENT_INTENT_ID)).thenReturn(paymentIntent);
+        when(asyncFailureLookup.hasConfirmedAsyncFailure(CHECKOUT_ID, PAYMENT_INTENT_ID)).thenReturn(true);
+
+        var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
+
+        assertThat(providerResult).isEqualTo(new PaymentProviderResult(PaymentProviderOutcome.FAILED, null,
+                402, "Stripe asynchronous payment failed."));
+    }
+
+    @Test
+    void lookupPayment_WhenFailedIntentHasNoMatchingEvent_ShouldKeepReservation() throws Exception {
+        mockCheckoutService();
+        when(sessionService.retrieve(CHECKOUT_ID)).thenReturn(createCheckoutSession("complete", "unpaid"));
+        when(stripeV1Services.paymentIntents()).thenReturn(paymentIntentService);
+        var paymentIntent = createPaymentIntent("requires_payment_method");
+        paymentIntent.setAmount(24600L);
+        when(paymentIntentService.retrieve(PAYMENT_INTENT_ID)).thenReturn(paymentIntent);
+        when(asyncFailureLookup.hasConfirmedAsyncFailure(CHECKOUT_ID, PAYMENT_INTENT_ID)).thenReturn(false);
+
+        var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
+
+        assertThat(providerResult.outcome()).isEqualTo(PaymentProviderOutcome.PENDING);
+    }
+
+    @Test
+    void lookupPayment_WhenFailedIntentAmountDoesNotMatch_ShouldNotSearchOrConfirmFailure() throws Exception {
+        mockCheckoutService();
+        when(sessionService.retrieve(CHECKOUT_ID)).thenReturn(createCheckoutSession("complete", "unpaid"));
+        when(stripeV1Services.paymentIntents()).thenReturn(paymentIntentService);
+        var paymentIntent = createPaymentIntent("requires_payment_method");
+        paymentIntent.setAmount(24500L);
+        when(paymentIntentService.retrieve(PAYMENT_INTENT_ID)).thenReturn(paymentIntent);
+
+        var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
+
+        assertThat(providerResult.outcome()).isEqualTo(PaymentProviderOutcome.PENDING);
+        verifyNoInteractions(asyncFailureLookup);
+    }
+
+    @Test
+    void lookupPayment_WhenFailureEventLookupFails_ShouldPreserveCauseAndNotReturnFailure() throws Exception {
+        mockCheckoutService();
+        when(sessionService.retrieve(CHECKOUT_ID)).thenReturn(createCheckoutSession("complete", "unpaid"));
+        when(stripeV1Services.paymentIntents()).thenReturn(paymentIntentService);
+        var paymentIntent = createPaymentIntent("requires_payment_method");
+        paymentIntent.setAmount(24600L);
+        var connectionFailure = new ApiConnectionException("Event lookup failed.");
+        when(paymentIntentService.retrieve(PAYMENT_INTENT_ID)).thenReturn(paymentIntent);
+        when(asyncFailureLookup.hasConfirmedAsyncFailure(CHECKOUT_ID, PAYMENT_INTENT_ID)).thenThrow(connectionFailure);
+
+        Throwable lookupFailure = catchThrowable(() -> stripePaymentProviderGateway.lookupPayment(paymentLookup));
+
+        assertThat(lookupFailure).isInstanceOf(PaymentProviderException.class).hasCause(connectionFailure);
     }
 
     private void mockCheckoutService() {

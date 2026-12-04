@@ -3,6 +3,8 @@ package com.orders.messages.orders_demo.app.payment.internal.reconciliation;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.failedAsyncEvent;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -83,6 +85,8 @@ class StripePaymentReconciliationIntegrationTest extends PostgresContainer {
     void setUp() {
         stripeStub.requests.clear();
         stripeStub.sessionResponseStatus = 200;
+        stripeStub.eventsResponseStatus = 200;
+        stripeStub.eventsResponse = "{\"object\":\"list\",\"data\":[],\"has_more\":false,\"url\":\"/v1/events\"}";
         stripeStub.sessionResponse = checkoutResponse("open", "unpaid");
         stripeStub.intentResponse = intentResponse(24600L, "mxn");
         transactionTemplate.executeWithoutResult(transactionStatus -> {
@@ -229,6 +233,99 @@ class StripePaymentReconciliationIntegrationTest extends PostgresContainer {
         assertThat(stripeStub.requests).isEmpty();
     }
 
+    @Test
+    void shouldRecoverConfirmedAsyncFailureWithoutWebhookAndRestoreStockOnlyOnce() throws Exception {
+        stripeStub.sessionResponse = checkoutResponse("complete", "unpaid");
+        stripeStub.intentResponse = failedIntentResponse();
+        stripeStub.eventsResponse = failedEventList(CHECKOUT_ID, INTENT_ID);
+
+        paymentReconciliationJob.reconcileProcessingPayments();
+
+        assertThat(stripeStub.awaitRequest()).isEqualTo("GET " + SESSION_PATH);
+        assertThat(stripeStub.awaitRequest()).isEqualTo("GET " + INTENT_PATH);
+        assertThat(stripeStub.awaitRequest()).isEqualTo("GET /v1/events");
+        var failedCheckoutState = readCheckoutState();
+        assertThat(failedCheckoutState.paymentStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(failedCheckoutState.orderStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        assertThat(failedCheckoutState.stock()).isEqualTo(10L);
+        var failedPayment = paymentRepository.findById(paymentId).orElseThrow();
+        assertThat(failedPayment.getFailureCode()).isEqualTo(402);
+        assertThat(failedPayment.getFailureMessage()).isEqualTo("Stripe asynchronous payment failed.");
+
+        paymentReconciliationJob.reconcileProcessingPayments();
+
+        assertThat(readCheckoutState()).isEqualTo(failedCheckoutState);
+        assertThat(stripeStub.requests).isEmpty();
+    }
+
+    @Test
+    void shouldKeepReservationWhenFailedIntentHasNoConfirmedAsyncFailureEvent() throws Exception {
+        stripeStub.sessionResponse = checkoutResponse("complete", "unpaid");
+        stripeStub.intentResponse = failedIntentResponse();
+        var initialCheckoutState = readCheckoutState();
+
+        paymentReconciliationJob.reconcileProcessingPayments();
+
+        assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
+        assertThat(stripeStub.awaitRequest()).isEqualTo("GET " + SESSION_PATH);
+        assertThat(stripeStub.awaitRequest()).isEqualTo("GET " + INTENT_PATH);
+        assertThat(stripeStub.awaitRequest()).isEqualTo("GET /v1/events");
+    }
+
+    @Test
+    void shouldKeepReservationWhenAsyncFailureEventBelongsToAnotherCheckout() throws Exception {
+        stripeStub.sessionResponse = checkoutResponse("complete", "unpaid");
+        stripeStub.intentResponse = failedIntentResponse();
+        stripeStub.eventsResponse = failedEventList("cs_another_checkout", INTENT_ID);
+        var initialCheckoutState = readCheckoutState();
+
+        paymentReconciliationJob.reconcileProcessingPayments();
+
+        assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
+    }
+
+    @Test
+    void shouldKeepReservationOnEventApiErrorAndRecoverConfirmedFailureOnRetry() throws Exception {
+        stripeStub.sessionResponse = checkoutResponse("complete", "unpaid");
+        stripeStub.intentResponse = failedIntentResponse();
+        stripeStub.eventsResponseStatus = 500;
+        stripeStub.eventsResponse = """
+                {"error":{"type":"api_error","message":"Event API unavailable."}}
+                """;
+        var initialCheckoutState = readCheckoutState();
+
+        paymentReconciliationJob.reconcileProcessingPayments();
+
+        assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
+        assertThat(stripeStub.awaitRequest()).isEqualTo("GET " + SESSION_PATH);
+        assertThat(stripeStub.awaitRequest()).isEqualTo("GET " + INTENT_PATH);
+        assertThat(stripeStub.awaitRequest()).isEqualTo("GET /v1/events");
+
+        stripeStub.eventsResponseStatus = 200;
+        stripeStub.eventsResponse = failedEventList(CHECKOUT_ID, INTENT_ID);
+
+        paymentReconciliationJob.reconcileProcessingPayments();
+
+        assertThat(readCheckoutState().paymentStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(readCheckoutState().orderStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        assertThat(readCheckoutState().stock()).isEqualTo(10L);
+    }
+
+    private String failedIntentResponse() {
+        return """
+                {"id":"pi_test_reconciliation","object":"payment_intent","status":"requires_payment_method",
+                 "amount":24600,"amount_received":0,"currency":"mxn"}
+                """;
+    }
+
+    private String failedEventList(String checkoutId, String intentId) throws Exception {
+        var failureEvent = failedAsyncEvent(paymentId, checkoutId);
+        ObjectNode checkoutData = (ObjectNode) failureEvent.at("/data/object");
+        checkoutData.put("payment_intent", intentId);
+        return "{\"object\":\"list\",\"data\":[%s],\"has_more\":false,\"url\":\"/v1/events\"}"
+                .formatted(failureEvent.toString());
+    }
+
     private CheckoutState readCheckoutState() {
         return transactionTemplate.execute(transactionStatus -> {
             entityManager.clear();
@@ -284,12 +381,15 @@ class StripePaymentReconciliationIntegrationTest extends PostgresContainer {
         private volatile int sessionResponseStatus = 200;
         private volatile String sessionResponse = "{}";
         private volatile String intentResponse = "{}";
+        private volatile String eventsResponse = "{}";
+        private volatile int eventsResponseStatus = 200;
 
         StripeStub() throws IOException {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/v1/checkout/sessions", exchange ->
                     respond(exchange, sessionResponseStatus, sessionResponse));
             server.createContext("/v1/payment_intents", exchange -> respond(exchange, 200, intentResponse));
+            server.createContext("/v1/events", exchange -> respond(exchange, eventsResponseStatus, eventsResponse));
             server.start();
         }
 
