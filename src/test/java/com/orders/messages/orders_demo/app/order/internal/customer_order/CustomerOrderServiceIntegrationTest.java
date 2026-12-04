@@ -173,7 +173,6 @@ public class CustomerOrderServiceIntegrationTest extends PostgresContainer {
         assertThat(result.amountTotal()).isEqualByComparingTo("247.00");
         assertThat(result.createdAt()).isNotNull().isEqualTo(persistedOrder.getCreatedAt());
         assertThat(result.updatedAt()).isNotNull().isEqualTo(persistedOrder.getUpdatedAt());
-        assertThat(result.expiresAt()).isEqualTo(persistedOrder.getExpiresAt());
     }
 
     @Test

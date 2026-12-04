@@ -67,7 +67,7 @@ public class PaymentAttemptService {
         try {
             return paymentCheckoutService.createCheckout(orderId, paymentRequest);
         } catch (StripeException e) {
-            throw new PaymentProviderException();
+            throw new PaymentProviderException(e.getMessage(), e);
         }
     }
 

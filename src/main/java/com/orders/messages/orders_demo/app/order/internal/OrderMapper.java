@@ -17,7 +17,6 @@ public final class OrderMapper {
                 .currency(order.getCurrency())
                 .createdAt(order.getCreatedAt())
                 .updatedAt(order.getUpdatedAt())
-                .expiresAt(order.getExpiresAt())
                 .build();
     }
 

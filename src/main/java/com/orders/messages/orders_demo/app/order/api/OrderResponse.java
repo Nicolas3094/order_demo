@@ -18,7 +18,6 @@ import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
  * @param version     optimistic locking version.
  * @param createdAt   timestamp when the order was created.
  * @param updatedAt   timestamp of the last update.
- * @param expiresAt   timestamp when the order expires, if applicable.
  */
 public record OrderResponse(
         UUID id,
@@ -28,8 +27,7 @@ public record OrderResponse(
         OrderStatus status,
         Long version,
         Instant createdAt,
-        Instant updatedAt,
-        Instant expiresAt) {
+        Instant updatedAt) {
 
     public static Builder builder() {
         return new Builder();
@@ -44,11 +42,9 @@ public record OrderResponse(
         private Long version;
         private Instant createdAt;
         private Instant updatedAt;
-        private Instant expiresAt;
 
         public OrderResponse build() {
-            return new OrderResponse(id, customerId, currency, amountTotal, status, version, createdAt, updatedAt,
-                    expiresAt);
+            return new OrderResponse(id, customerId, currency, amountTotal, status, version, createdAt, updatedAt);
         }
 
         public Builder setId(UUID id) {
@@ -88,11 +84,6 @@ public record OrderResponse(
 
         public Builder updatedAt(Instant updatedAt) {
             this.updatedAt = updatedAt;
-            return this;
-        }
-
-        public Builder expiresAt(Instant expiresAt) {
-            this.expiresAt = expiresAt;
             return this;
         }
 
