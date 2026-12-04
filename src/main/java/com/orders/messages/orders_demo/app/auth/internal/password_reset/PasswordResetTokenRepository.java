@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.password_reset;
 
 import java.time.Instant;
 import java.util.Optional;

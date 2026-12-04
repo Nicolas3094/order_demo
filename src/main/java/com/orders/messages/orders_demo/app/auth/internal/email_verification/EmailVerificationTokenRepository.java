@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.email_verification;
 
 import java.time.Instant;
 import java.util.Optional;

@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.token_cleanup;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
@@ -14,6 +14,10 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
+
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenRepository;
+import com.orders.messages.orders_demo.app.auth.internal.email_verification.EmailVerificationTokenRepository;
+import com.orders.messages.orders_demo.app.auth.internal.password_reset.PasswordResetTokenRepository;
 
 @ExtendWith(MockitoExtension.class)
 class AuthTokenCleanupServiceTest {

@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.password_reset;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -34,6 +34,9 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.orders.messages.orders_demo.app.auth.api.ResetPasswordRequest;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenService;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidPasswordChangeException;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidPasswordResetTokenException;
 import com.orders.messages.orders_demo.app.auth.internal.mail.PasswordResetRequested;
@@ -127,7 +130,8 @@ class PasswordResetServiceTest {
 
         var emailEventCaptor = ArgumentCaptor.forClass(PasswordResetRequested.class);
         verify(eventPublisher, times(2)).publishEvent(emailEventCaptor.capture());
-        assertThat(emailEventCaptor.getAllValues()).extracting(PasswordResetRequested::rawToken).doesNotHaveDuplicates();
+        assertThat(emailEventCaptor.getAllValues()).extracting(PasswordResetRequested::rawToken)
+                .doesNotHaveDuplicates();
     }
 
     /*
@@ -156,7 +160,8 @@ class PasswordResetServiceTest {
     @NullAndEmptySource
     @ValueSource(strings = { " ", "\t\n" })
     void resetPassword_WhenTokenIsBlank_ShouldRejectWithoutConsultingDatabase(String invalidToken) {
-        assertThatThrownBy(() -> passwordResetService.resetPassword(new ResetPasswordRequest(invalidToken, NEW_PASSWORD)))
+        assertThatThrownBy(
+                () -> passwordResetService.resetPassword(new ResetPasswordRequest(invalidToken, NEW_PASSWORD)))
                 .isInstanceOf(InvalidPasswordResetTokenException.class)
                 .hasMessage("Invalid or expired password reset token.");
 
@@ -225,12 +230,14 @@ class PasswordResetServiceTest {
     }
 
     private void prepareResetToken(Instant expiresAt) {
-        when(passwordResetTokenRepository.findByTokenHash(tokenHash)).thenReturn(Optional.of(createResetToken(expiresAt)));
+        when(passwordResetTokenRepository.findByTokenHash(tokenHash))
+                .thenReturn(Optional.of(createResetToken(expiresAt)));
         when(userAccountRepository.findByIdForUpdate(userAccount.getId())).thenReturn(Optional.of(userAccount));
     }
 
     private PasswordResetTokenEntity createResetToken(Instant expiresAt) {
-        return PasswordResetTokenEntity.builder().account(userAccount).tokenHash(tokenHash).expiresAt(expiresAt).build();
+        return PasswordResetTokenEntity.builder().account(userAccount).tokenHash(tokenHash).expiresAt(expiresAt)
+                .build();
     }
 
     private String calculateSha256Hash(String rawToken) throws Exception {

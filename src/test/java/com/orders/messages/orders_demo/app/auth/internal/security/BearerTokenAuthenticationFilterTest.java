@@ -28,8 +28,8 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import com.orders.messages.orders_demo.app.auth.api.AuthenticatedUser;
-import com.orders.messages.orders_demo.app.auth.internal.AccessTokenService;
 import com.orders.messages.orders_demo.app.auth.internal.UserRole;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenService;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidAccessTokenException;
 
 import jakarta.servlet.FilterChain;

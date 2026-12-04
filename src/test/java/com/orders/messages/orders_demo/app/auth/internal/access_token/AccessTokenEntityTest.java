@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.access_token;
 
 import java.time.Instant;
 import java.util.HashSet;
@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
+
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 
 class AccessTokenEntityTest {
     private static final String TOKEN_HASH = "a".repeat(64);

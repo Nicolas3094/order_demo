@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.password_reset;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -17,6 +17,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.orders.messages.orders_demo.app.auth.api.ResetPasswordRequest;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenService;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidPasswordChangeException;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidPasswordResetTokenException;
 import com.orders.messages.orders_demo.app.auth.internal.mail.PasswordResetRequested;

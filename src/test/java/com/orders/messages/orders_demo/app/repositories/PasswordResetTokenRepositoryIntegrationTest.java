@@ -13,10 +13,10 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
-import com.orders.messages.orders_demo.app.auth.internal.PasswordResetTokenEntity;
-import com.orders.messages.orders_demo.app.auth.internal.PasswordResetTokenRepository;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.password_reset.PasswordResetTokenEntity;
+import com.orders.messages.orders_demo.app.auth.internal.password_reset.PasswordResetTokenRepository;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 

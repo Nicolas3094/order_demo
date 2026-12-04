@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.email_verification;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -59,9 +59,14 @@ import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.api.ResetPasswordRequest;
 import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
 import com.orders.messages.orders_demo.app.auth.api.VerifyEmailRequest;
+import com.orders.messages.orders_demo.app.auth.internal.AuthService;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidEmailVerificationTokenException;
 import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationRequested;
+import com.orders.messages.orders_demo.app.auth.internal.password_reset.PasswordResetTokenEntity;
+import com.orders.messages.orders_demo.app.auth.internal.password_reset.PasswordResetTokenRepository;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderRequest;
@@ -521,6 +526,7 @@ class EmailVerificationIntegrationTest extends PostgresContainer {
             return order.getId();
         });
     }
+
     private RequestPostProcessor fromTestClient() {
         return request -> {
             request.setRemoteAddr(testClientAddress);

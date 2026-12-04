@@ -15,10 +15,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
-import com.orders.messages.orders_demo.app.auth.internal.AccessTokenEntity;
-import com.orders.messages.orders_demo.app.auth.internal.AccessTokenRepository;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenEntity;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenRepository;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 
@@ -141,7 +141,8 @@ class AccessTokenRepositoryIntegrationTest extends PostgresContainer {
         entityManager.clear();
 
         assertThatThrownBy(() -> jdbcTemplate.update("UPDATE access_token SET account_id = NULL WHERE id = ?", tokenId))
-                .isInstanceOf(DataIntegrityViolationException.class).hasStackTraceContaining("null value in column \"account_id\"");
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("null value in column \"account_id\"");
     }
 
     @Test
@@ -150,7 +151,8 @@ class AccessTokenRepositoryIntegrationTest extends PostgresContainer {
         entityManager.clear();
 
         assertThatThrownBy(() -> jdbcTemplate.update("UPDATE access_token SET token_hash = NULL WHERE id = ?", tokenId))
-                .isInstanceOf(DataIntegrityViolationException.class).hasStackTraceContaining("null value in column \"token_hash\"");
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("null value in column \"token_hash\"");
     }
 
     @Test
@@ -159,7 +161,8 @@ class AccessTokenRepositoryIntegrationTest extends PostgresContainer {
         entityManager.clear();
 
         assertThatThrownBy(() -> jdbcTemplate.update("UPDATE access_token SET expires_at = NULL WHERE id = ?", tokenId))
-                .isInstanceOf(DataIntegrityViolationException.class).hasStackTraceContaining("null value in column \"expires_at\"");
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("null value in column \"expires_at\"");
     }
 
     @Test
@@ -176,7 +179,8 @@ class AccessTokenRepositoryIntegrationTest extends PostgresContainer {
         var userAccount = persistAccount();
         UUID accountId = userAccount.getId();
         UUID deletedTokenId = accessTokenRepository.saveAndFlush(createAccessToken(userAccount, TOKEN_HASH)).getId();
-        UUID remainingTokenId = accessTokenRepository.saveAndFlush(createAccessToken(userAccount, "b".repeat(64))).getId();
+        UUID remainingTokenId = accessTokenRepository.saveAndFlush(createAccessToken(userAccount, "b".repeat(64)))
+                .getId();
         entityManager.clear();
 
         accessTokenRepository.deleteById(deletedTokenId);

@@ -9,7 +9,7 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-import com.orders.messages.orders_demo.app.auth.internal.AccessTokenService;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenService;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidAccessTokenException;
 
 import jakarta.servlet.FilterChain;

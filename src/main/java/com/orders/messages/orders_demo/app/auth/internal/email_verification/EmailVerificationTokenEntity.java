@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.email_verification;
 
 import java.time.Instant;
 import java.util.Objects;
@@ -7,6 +7,8 @@ import java.util.UUID;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.OnDelete;
 import org.hibernate.annotations.OnDeleteAction;
+
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;

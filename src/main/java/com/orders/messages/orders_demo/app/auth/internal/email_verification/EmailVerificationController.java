@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.email_verification;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -21,7 +21,8 @@ public class EmailVerificationController {
     private final EmailVerificationService emailVerificationService;
     private final AuthAttemptLimiter authAttemptLimiter;
 
-    public EmailVerificationController(EmailVerificationService emailVerificationService, AuthAttemptLimiter authAttemptLimiter) {
+    public EmailVerificationController(EmailVerificationService emailVerificationService,
+            AuthAttemptLimiter authAttemptLimiter) {
         this.emailVerificationService = emailVerificationService;
         this.authAttemptLimiter = authAttemptLimiter;
     }

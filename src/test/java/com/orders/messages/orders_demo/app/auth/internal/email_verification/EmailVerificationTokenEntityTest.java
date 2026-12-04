@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.email_verification;
 
 import java.time.Instant;
 import java.util.HashSet;
@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
+
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 
 class EmailVerificationTokenEntityTest {
     private static final String TOKEN_HASH = "a".repeat(64);
@@ -41,7 +43,8 @@ class EmailVerificationTokenEntityTest {
 
     @Test
     void build_WhenAccountIsMissing_ShouldRejectToken() {
-        var verificationTokenBuilder = EmailVerificationTokenEntity.builder().tokenHash(TOKEN_HASH).expiresAt(EXPIRES_AT);
+        var verificationTokenBuilder = EmailVerificationTokenEntity.builder().tokenHash(TOKEN_HASH)
+                .expiresAt(EXPIRES_AT);
 
         assertThatThrownBy(verificationTokenBuilder::build)
                 .isInstanceOf(IllegalStateException.class).hasMessage("Account is required.");
@@ -49,7 +52,8 @@ class EmailVerificationTokenEntityTest {
 
     @Test
     void build_WhenTokenHashIsMissing_ShouldRejectToken() {
-        var verificationTokenBuilder = EmailVerificationTokenEntity.builder().account(createUserAccount()).expiresAt(EXPIRES_AT);
+        var verificationTokenBuilder = EmailVerificationTokenEntity.builder().account(createUserAccount())
+                .expiresAt(EXPIRES_AT);
 
         assertThatThrownBy(verificationTokenBuilder::build)
                 .isInstanceOf(IllegalStateException.class).hasMessage("Token hash is required.");
@@ -57,7 +61,8 @@ class EmailVerificationTokenEntityTest {
 
     @Test
     void build_WhenExpirationIsMissing_ShouldRejectToken() {
-        var verificationTokenBuilder = EmailVerificationTokenEntity.builder().account(createUserAccount()).tokenHash(TOKEN_HASH);
+        var verificationTokenBuilder = EmailVerificationTokenEntity.builder().account(createUserAccount())
+                .tokenHash(TOKEN_HASH);
 
         assertThatThrownBy(verificationTokenBuilder::build)
                 .isInstanceOf(IllegalStateException.class).hasMessage("Expiration date is required.");
@@ -65,12 +70,14 @@ class EmailVerificationTokenEntityTest {
 
     @Test
     void account_WhenNull_ShouldRejectValue() {
-        assertThatThrownBy(() -> createEmailVerificationTokenBuilder().account(null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> createEmailVerificationTokenBuilder().account(null))
+                .isInstanceOf(NullPointerException.class);
     }
 
     @Test
     void tokenHash_WhenNull_ShouldRejectValue() {
-        assertThatThrownBy(() -> createEmailVerificationTokenBuilder().tokenHash(null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> createEmailVerificationTokenBuilder().tokenHash(null))
+                .isInstanceOf(NullPointerException.class);
     }
 
     @ParameterizedTest
@@ -82,7 +89,8 @@ class EmailVerificationTokenEntityTest {
 
     @Test
     void expiresAt_WhenNull_ShouldRejectValue() {
-        assertThatThrownBy(() -> createEmailVerificationTokenBuilder().expiresAt(null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> createEmailVerificationTokenBuilder().expiresAt(null))
+                .isInstanceOf(NullPointerException.class);
     }
 
     @Test
@@ -152,7 +160,8 @@ class EmailVerificationTokenEntityTest {
     }
 
     private EmailVerificationTokenEntity.Builder createEmailVerificationTokenBuilder() {
-        return EmailVerificationTokenEntity.builder().account(createUserAccount()).tokenHash(TOKEN_HASH).expiresAt(EXPIRES_AT);
+        return EmailVerificationTokenEntity.builder().account(createUserAccount()).tokenHash(TOKEN_HASH)
+                .expiresAt(EXPIRES_AT);
     }
 
     private UserAccountEntity createUserAccount() {

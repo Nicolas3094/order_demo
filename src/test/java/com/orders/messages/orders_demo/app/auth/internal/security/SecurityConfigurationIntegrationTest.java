@@ -32,9 +32,9 @@ import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
 import com.orders.messages.orders_demo.app.auth.api.LoginResponse;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
-import com.orders.messages.orders_demo.app.auth.internal.AccessTokenEntity;
-import com.orders.messages.orders_demo.app.auth.internal.AccessTokenRepository;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenEntity;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenRepository;
 import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 
@@ -94,8 +94,8 @@ class SecurityConfigurationIntegrationTest extends PostgresContainer {
 
         var loginResponse = loginThroughHttp(registeredAccount.email());
 
-        UUID registeredCustomerId = transactionTemplate.execute(transactionStatus ->
-                userAccountRepository.findById(registeredAccount.id()).orElseThrow().getCustomerId());
+        UUID registeredCustomerId = transactionTemplate.execute(transactionStatus -> userAccountRepository
+                .findById(registeredAccount.id()).orElseThrow().getCustomerId());
         assertThat(loginResponse.customerId()).isEqualTo(registeredCustomerId);
         assertThat(loginResponse.accessToken()).isNotBlank();
         assertThat(loginResponse.tokenType()).isEqualTo("Bearer");

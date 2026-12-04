@@ -8,7 +8,7 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
-import com.orders.messages.orders_demo.app.auth.internal.AccessTokenService;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenService;
 
 import jakarta.servlet.http.HttpServletResponse;
 

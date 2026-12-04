@@ -1,10 +1,14 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.token_cleanup;
 
 import java.time.Clock;
 import java.time.Instant;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenRepository;
+import com.orders.messages.orders_demo.app.auth.internal.email_verification.EmailVerificationTokenRepository;
+import com.orders.messages.orders_demo.app.auth.internal.password_reset.PasswordResetTokenRepository;
 
 @Service
 public class AuthTokenCleanupService {

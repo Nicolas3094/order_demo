@@ -36,10 +36,10 @@ import com.orders.messages.orders_demo.app.PostgresContainer;
 import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
 import com.orders.messages.orders_demo.app.auth.api.LoginResponse;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
-import com.orders.messages.orders_demo.app.auth.internal.AccessTokenRepository;
 import com.orders.messages.orders_demo.app.auth.internal.AuthService;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenRepository;
 import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 
@@ -243,7 +243,8 @@ class AuthRateLimitIntegrationTest extends PostgresContainer {
     }
 
     private UserAccountEntity registerAccount() {
-        var accountResponse = authService.register(new RegisterRequest(UUID.randomUUID() + "@example.com", PASSWORD, "Test Customer"));
+        var accountResponse = authService
+                .register(new RegisterRequest(UUID.randomUUID() + "@example.com", PASSWORD, "Test Customer"));
         accountIds.add(accountResponse.id());
         var account = userAccountRepository.findById(accountResponse.id()).orElseThrow();
         customerIds.add(account.getCustomerId());

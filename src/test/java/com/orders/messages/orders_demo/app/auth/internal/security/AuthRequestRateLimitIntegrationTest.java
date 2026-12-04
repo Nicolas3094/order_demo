@@ -44,12 +44,12 @@ import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.api.ResetPasswordRequest;
 import com.orders.messages.orders_demo.app.auth.api.VerifyEmailRequest;
 import com.orders.messages.orders_demo.app.auth.internal.AuthService;
-import com.orders.messages.orders_demo.app.auth.internal.EmailVerificationTokenRepository;
-import com.orders.messages.orders_demo.app.auth.internal.PasswordResetTokenRepository;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.email_verification.EmailVerificationTokenRepository;
 import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.auth.internal.mail.PasswordResetEmailSender;
+import com.orders.messages.orders_demo.app.auth.internal.password_reset.PasswordResetTokenRepository;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 
 @AutoConfigureMockMvc
@@ -238,7 +238,8 @@ class AuthRequestRateLimitIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldNotConsumeValidVerificationLinkWhenIpIsBlocked() throws Exception {
-        var accountResponse = authService.register(new RegisterRequest(UUID.randomUUID() + "@example.com", PASSWORD, "Customer"));
+        var accountResponse = authService
+                .register(new RegisterRequest(UUID.randomUUID() + "@example.com", PASSWORD, "Customer"));
         var account = userAccountRepository.findById(accountResponse.id()).orElseThrow();
         trackAccount(account);
         String validToken = awaitToken(verificationTokens);
@@ -258,7 +259,8 @@ class AuthRequestRateLimitIntegrationTest extends PostgresContainer {
     @Test
     void shouldNotConsumeValidResetLinkOrChangePasswordWhenIpIsBlocked() throws Exception {
         var account = registerAccount();
-        performRequest("/forgot-password", new ForgotPasswordRequest(account.getEmail())).andExpect(status().isAccepted());
+        performRequest("/forgot-password", new ForgotPasswordRequest(account.getEmail()))
+                .andExpect(status().isAccepted());
         String validToken = awaitToken(resetTokens);
         var invalidResetRequest = new ResetPasswordRequest("unknown-token", "new-secure-password");
         performRequest("/reset-password", invalidResetRequest).andExpect(status().isBadRequest());
@@ -267,7 +269,8 @@ class AuthRequestRateLimitIntegrationTest extends PostgresContainer {
 
         performRequest("/reset-password", validResetRequest).andExpect(status().isTooManyRequests());
 
-        assertThat(userAccountRepository.findById(account.getId()).orElseThrow().getPasswordHash()).isEqualTo(account.getPasswordHash());
+        assertThat(userAccountRepository.findById(account.getId()).orElseThrow().getPasswordHash())
+                .isEqualTo(account.getPasswordHash());
         assertThat(passwordResetTokenRepository.findByTokenHash(hashToken(validToken))).isPresent();
         when(clock.instant()).thenReturn(FIXED_TIME.plusSeconds(60));
         performRequest("/reset-password", validResetRequest).andExpect(status().isNoContent());
@@ -294,7 +297,8 @@ class AuthRequestRateLimitIntegrationTest extends PostgresContainer {
     }
 
     private UserAccountEntity registerAccount() throws Exception {
-        var accountResponse = authService.register(new RegisterRequest(UUID.randomUUID() + "@example.com", PASSWORD, "Customer"));
+        var accountResponse = authService
+                .register(new RegisterRequest(UUID.randomUUID() + "@example.com", PASSWORD, "Customer"));
         var account = userAccountRepository.findById(accountResponse.id()).orElseThrow();
         trackAccount(account);
         awaitToken(verificationTokens);
@@ -313,8 +317,10 @@ class AuthRequestRateLimitIntegrationTest extends PostgresContainer {
     }
 
     private String hashToken(String rawToken) throws Exception {
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(StandardCharsets.UTF_8)));
+        return HexFormat.of()
+                .formatHex(MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(StandardCharsets.UTF_8)));
     }
+
     private RequestPostProcessor fromTestClient() {
         return request -> {
             request.setRemoteAddr(testClientAddress);

@@ -27,9 +27,12 @@ import com.orders.messages.orders_demo.app.auth.api.ChangePasswordRequest;
 import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
 import com.orders.messages.orders_demo.app.auth.api.LoginResponse;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenService;
+import com.orders.messages.orders_demo.app.auth.internal.email_verification.EmailVerificationService;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.EmailAlreadyRegisteredException;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidCredentialsException;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidPasswordChangeException;
+import com.orders.messages.orders_demo.app.auth.internal.password_reset.PasswordResetTokenRepository;
 import com.orders.messages.orders_demo.app.customer.api.CustomerInternalApi;
 import com.orders.messages.orders_demo.app.customer.api.CustomerResponse;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerStatus;
@@ -343,7 +346,8 @@ class AuthServiceTest {
         var passwordChangeOrder = inOrder(userAccountRepository, passwordEncoder, accessTokenService);
         passwordChangeOrder.verify(userAccountRepository).findByIdForUpdate(ACCOUNT_ID);
         passwordChangeOrder.verify(passwordEncoder).matches(PASSWORD, "encoded-password-hash");
-        passwordChangeOrder.verify(passwordEncoder).matches(changePasswordRequest.newPassword(), "encoded-password-hash");
+        passwordChangeOrder.verify(passwordEncoder).matches(changePasswordRequest.newPassword(),
+                "encoded-password-hash");
         passwordChangeOrder.verify(passwordEncoder).encode(changePasswordRequest.newPassword());
         passwordChangeOrder.verify(userAccountRepository).save(userAccount);
         passwordChangeOrder.verify(accessTokenService).revokeAllTokens(ACCOUNT_ID);

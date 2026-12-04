@@ -20,8 +20,8 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.context.annotation.Import;
 
-import com.orders.messages.orders_demo.app.auth.internal.AccessTokenService;
 import com.orders.messages.orders_demo.app.auth.internal.security.SecurityConfiguration;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenService;
 import com.orders.messages.orders_demo.app.auth.internal.security.CustomerAccessPolicy;
 import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
 
@@ -46,7 +46,7 @@ import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderAlread
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
 
 @WebMvcTest(OrderController.class)
-@Import({SecurityConfiguration.class, AdminHttpTestConfiguration.class, CustomerAccessPolicy.class})
+@Import({ SecurityConfiguration.class, AdminHttpTestConfiguration.class, CustomerAccessPolicy.class })
 public class OrderControllerTest {
     @Autowired
     private MockMvc mvc;

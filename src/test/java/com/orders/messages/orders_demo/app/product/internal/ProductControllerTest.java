@@ -20,7 +20,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.context.annotation.Import;
 
-import com.orders.messages.orders_demo.app.auth.internal.AccessTokenService;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenService;
 import com.orders.messages.orders_demo.app.auth.internal.security.SecurityConfiguration;
 import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
 
@@ -47,7 +47,7 @@ import com.orders.messages.orders_demo.app.product.internal.exceptions.InvalidPr
 import com.orders.messages.orders_demo.app.product.internal.exceptions.ProductNotFoundException;
 
 @WebMvcTest(ProductController.class)
-@Import({SecurityConfiguration.class, AdminHttpTestConfiguration.class})
+@Import({ SecurityConfiguration.class, AdminHttpTestConfiguration.class })
 public class ProductControllerTest {
     @Autowired
     private MockMvc mvc;

@@ -44,6 +44,8 @@ import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
 import com.orders.messages.orders_demo.app.auth.api.LoginResponse;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.api.UserAccountResponse;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenRepository;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenService;
 import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerStatus;
@@ -89,8 +91,8 @@ class AuthPasswordChangeIntegrationTest extends PostgresContainer {
         registeredAccount = registerAccount();
         currentLoginResponse = loginThroughHttp(registeredAccount.email(), CURRENT_PASSWORD);
         otherLoginResponse = loginThroughHttp(registeredAccount.email(), CURRENT_PASSWORD);
-        originalPasswordHash = transactionTemplate.execute(transactionStatus ->
-                userAccountRepository.findById(registeredAccount.id()).orElseThrow().getPasswordHash());
+        originalPasswordHash = transactionTemplate.execute(transactionStatus -> userAccountRepository
+                .findById(registeredAccount.id()).orElseThrow().getPasswordHash());
     }
 
     @AfterEach
@@ -117,7 +119,8 @@ class AuthPasswordChangeIntegrationTest extends PostgresContainer {
 
         transactionTemplate.executeWithoutResult(transactionStatus -> {
             var persistedAccount = userAccountRepository.findById(registeredAccount.id()).orElseThrow();
-            assertThat(persistedAccount.getPasswordHash()).isNotEqualTo(originalPasswordHash).isNotEqualTo(NEW_PASSWORD);
+            assertThat(persistedAccount.getPasswordHash()).isNotEqualTo(originalPasswordHash)
+                    .isNotEqualTo(NEW_PASSWORD);
             assertThat(passwordEncoder.matches(NEW_PASSWORD, persistedAccount.getPasswordHash())).isTrue();
             assertThat(passwordEncoder.matches(CURRENT_PASSWORD, persistedAccount.getPasswordHash())).isFalse();
             assertThat(persistedAccount.getCustomerId()).isEqualTo(currentLoginResponse.customerId());
@@ -136,7 +139,8 @@ class AuthPasswordChangeIntegrationTest extends PostgresContainer {
                 .andExpect(status().isUnauthorized());
         mockMvc.perform(post("/api/v1/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(new LoginRequest(registeredAccount.email(), CURRENT_PASSWORD))))
+                .content(
+                        objectMapper.writeValueAsString(new LoginRequest(registeredAccount.email(), CURRENT_PASSWORD))))
                 .andExpect(status().isUnauthorized());
         var newLoginResponse = loginThroughHttp(registeredAccount.email(), NEW_PASSWORD);
         mockMvc.perform(get("/api/v1/products")
@@ -305,7 +309,8 @@ class AuthPasswordChangeIntegrationTest extends PostgresContainer {
     }
 
     private UserAccountResponse registerAccount() {
-        var registerRequest = new RegisterRequest(UUID.randomUUID() + "@example.com", CURRENT_PASSWORD, "Test Customer");
+        var registerRequest = new RegisterRequest(UUID.randomUUID() + "@example.com", CURRENT_PASSWORD,
+                "Test Customer");
         var accountResponse = authService.register(registerRequest);
         accountIds.add(accountResponse.id());
         transactionTemplate.executeWithoutResult(transactionStatus -> {

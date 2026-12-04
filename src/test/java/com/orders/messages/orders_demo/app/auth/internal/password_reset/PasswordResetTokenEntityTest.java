@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.password_reset;
 
 import java.time.Instant;
 import java.util.HashSet;
@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
+
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 
 class PasswordResetTokenEntityTest {
     private static final String TOKEN_HASH = "a".repeat(64);
@@ -65,12 +67,14 @@ class PasswordResetTokenEntityTest {
 
     @Test
     void account_WhenNull_ShouldRejectValue() {
-        assertThatThrownBy(() -> createPasswordResetTokenBuilder().account(null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> createPasswordResetTokenBuilder().account(null))
+                .isInstanceOf(NullPointerException.class);
     }
 
     @Test
     void tokenHash_WhenNull_ShouldRejectValue() {
-        assertThatThrownBy(() -> createPasswordResetTokenBuilder().tokenHash(null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> createPasswordResetTokenBuilder().tokenHash(null))
+                .isInstanceOf(NullPointerException.class);
     }
 
     @ParameterizedTest
@@ -82,7 +86,8 @@ class PasswordResetTokenEntityTest {
 
     @Test
     void expiresAt_WhenNull_ShouldRejectValue() {
-        assertThatThrownBy(() -> createPasswordResetTokenBuilder().expiresAt(null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> createPasswordResetTokenBuilder().expiresAt(null))
+                .isInstanceOf(NullPointerException.class);
     }
 
     @Test
@@ -152,7 +157,8 @@ class PasswordResetTokenEntityTest {
     }
 
     private PasswordResetTokenEntity.Builder createPasswordResetTokenBuilder() {
-        return PasswordResetTokenEntity.builder().account(createUserAccount()).tokenHash(TOKEN_HASH).expiresAt(EXPIRES_AT);
+        return PasswordResetTokenEntity.builder().account(createUserAccount()).tokenHash(TOKEN_HASH)
+                .expiresAt(EXPIRES_AT);
     }
 
     private UserAccountEntity createUserAccount() {

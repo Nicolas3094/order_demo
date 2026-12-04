@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.access_token;
 
 import java.time.Instant;
 import java.util.Optional;

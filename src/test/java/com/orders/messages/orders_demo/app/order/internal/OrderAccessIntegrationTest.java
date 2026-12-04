@@ -26,10 +26,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orders.messages.orders_demo.app.PostgresContainer;
-import com.orders.messages.orders_demo.app.auth.internal.AccessTokenService;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
 import com.orders.messages.orders_demo.app.auth.internal.UserRole;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenService;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
@@ -46,8 +46,7 @@ import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 class OrderAccessIntegrationTest extends PostgresContainer {
 
     private static final BigDecimal UNIT_PRICE = new BigDecimal("10.00");
-    private static final String ACCESS_DENIED_MESSAGE =
-            "You do not have permission to access this customer's resources.";
+    private static final String ACCESS_DENIED_MESSAGE = "You do not have permission to access this customer's resources.";
 
     @Autowired
     private MockMvc mockMvc;
@@ -463,7 +462,6 @@ class OrderAccessIntegrationTest extends PostgresContainer {
             assertThat(anotherOrder.getAmountTotal()).isEqualByComparingTo("20.00");
         });
     }
-
 
     /*
      * Administrator operations

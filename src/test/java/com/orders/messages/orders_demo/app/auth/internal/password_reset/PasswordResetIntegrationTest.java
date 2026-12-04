@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.password_reset;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -61,6 +61,11 @@ import com.orders.messages.orders_demo.app.auth.api.ForgotPasswordRequest;
 import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
 import com.orders.messages.orders_demo.app.auth.api.ResetPasswordRequest;
+import com.orders.messages.orders_demo.app.auth.internal.AuthService;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenRepository;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenService;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidPasswordResetTokenException;
 import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.auth.internal.mail.PasswordResetEmailSender;
@@ -345,7 +350,8 @@ class PasswordResetIntegrationTest extends PostgresContainer {
 
     @ParameterizedTest
     @MethodSource("invalidResetRequests")
-    void shouldRejectInvalidResetRequestWithoutConsumingLink(ResetPasswordRequest resetPasswordRequest) throws Exception {
+    void shouldRejectInvalidResetRequestWithoutConsumingLink(ResetPasswordRequest resetPasswordRequest)
+            throws Exception {
         var account = registerAccount();
         var resetEmail = requestResetEmail(account.getEmail());
 
@@ -375,7 +381,8 @@ class PasswordResetIntegrationTest extends PostgresContainer {
         var resetExecutor = Executors.newFixedThreadPool(2);
         try {
             var firstResetFuture = resetExecutor.submit(() -> tryResetPassword(resetEmail.rawToken(), NEW_PASSWORD));
-            var secondResetFuture = resetExecutor.submit(() -> tryResetPassword(resetEmail.rawToken(), "another-new-password"));
+            var secondResetFuture = resetExecutor
+                    .submit(() -> tryResetPassword(resetEmail.rawToken(), "another-new-password"));
 
             assertThat(List.of(firstResetFuture.get(20, TimeUnit.SECONDS), secondResetFuture.get(20, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder(true, false);
@@ -462,6 +469,7 @@ class PasswordResetIntegrationTest extends PostgresContainer {
                 Arguments.of(new ResetPasswordRequest("token", "a".repeat(11))),
                 Arguments.of(new ResetPasswordRequest("token", "a".repeat(129))));
     }
+
     private RequestPostProcessor fromTestClient() {
         return request -> {
             request.setRemoteAddr(testClientAddress);

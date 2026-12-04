@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.access_token;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -27,6 +27,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.UserRole;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidAccessTokenException;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
@@ -217,7 +220,8 @@ class AccessTokenServiceIntegrationTest extends PostgresContainer {
                 .hasMessage("Invalid or expired access token.");
 
         assertTokenDidNotChange(initialAccessToken, userAccount.getId());
-        assertThat(accessTokenService.authenticate(loginResponse.accessToken()).accountId()).isEqualTo(userAccount.getId());
+        assertThat(accessTokenService.authenticate(loginResponse.accessToken()).accountId())
+                .isEqualTo(userAccount.getId());
         transactionTemplate.executeWithoutResult(status -> {
             assertThat(accessTokenRepository.findByTokenHash(calculateSha256Hash(unknownToken))).isEmpty();
         });

@@ -13,10 +13,10 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
-import com.orders.messages.orders_demo.app.auth.internal.EmailVerificationTokenEntity;
-import com.orders.messages.orders_demo.app.auth.internal.EmailVerificationTokenRepository;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
+import com.orders.messages.orders_demo.app.auth.internal.email_verification.EmailVerificationTokenEntity;
+import com.orders.messages.orders_demo.app.auth.internal.email_verification.EmailVerificationTokenRepository;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 
@@ -41,7 +41,8 @@ class EmailVerificationTokenRepositoryIntegrationTest extends PostgresContainer 
     @Test
     void shouldPersistAndFindVerificationTokenWithAccountAndExpiration() {
         var account = persistAccount();
-        var savedVerificationToken = emailVerificationTokenRepository.saveAndFlush(createVerificationToken(account, TOKEN_HASH));
+        var savedVerificationToken = emailVerificationTokenRepository
+                .saveAndFlush(createVerificationToken(account, TOKEN_HASH));
         entityManager.clear();
 
         var persistedVerificationToken = emailVerificationTokenRepository.findByTokenHash(TOKEN_HASH).orElseThrow();
@@ -59,7 +60,8 @@ class EmailVerificationTokenRepositoryIntegrationTest extends PostgresContainer 
         var otherAccount = persistAccount();
         emailVerificationTokenRepository.saveAndFlush(createVerificationToken(firstAccount, TOKEN_HASH));
 
-        assertThatThrownBy(() -> emailVerificationTokenRepository.saveAndFlush(createVerificationToken(otherAccount, TOKEN_HASH)))
+        assertThatThrownBy(
+                () -> emailVerificationTokenRepository.saveAndFlush(createVerificationToken(otherAccount, TOKEN_HASH)))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasStackTraceContaining("uk_email_verification_token_hash");
     }
@@ -69,8 +71,10 @@ class EmailVerificationTokenRepositoryIntegrationTest extends PostgresContainer 
         var account = persistAccount();
         var otherAccount = persistAccount();
         var firstToken = emailVerificationTokenRepository.saveAndFlush(createVerificationToken(account, TOKEN_HASH));
-        var secondToken = emailVerificationTokenRepository.saveAndFlush(createVerificationToken(account, "b".repeat(64)));
-        var otherToken = emailVerificationTokenRepository.saveAndFlush(createVerificationToken(otherAccount, "c".repeat(64)));
+        var secondToken = emailVerificationTokenRepository
+                .saveAndFlush(createVerificationToken(account, "b".repeat(64)));
+        var otherToken = emailVerificationTokenRepository
+                .saveAndFlush(createVerificationToken(otherAccount, "c".repeat(64)));
 
         emailVerificationTokenRepository.deleteAllByAccountId(account.getId());
         entityManager.clear();
@@ -84,7 +88,8 @@ class EmailVerificationTokenRepositoryIntegrationTest extends PostgresContainer 
     @Test
     void shouldDeleteVerificationTokensWhenAccountIsDeleted() {
         var account = persistAccount();
-        var verificationToken = emailVerificationTokenRepository.saveAndFlush(createVerificationToken(account, TOKEN_HASH));
+        var verificationToken = emailVerificationTokenRepository
+                .saveAndFlush(createVerificationToken(account, TOKEN_HASH));
 
         userAccountRepository.delete(account);
         userAccountRepository.flush();
@@ -100,7 +105,8 @@ class EmailVerificationTokenRepositoryIntegrationTest extends PostgresContainer 
     }
 
     private EmailVerificationTokenEntity createVerificationToken(UserAccountEntity account, String tokenHash) {
-        return EmailVerificationTokenEntity.builder().account(account).tokenHash(tokenHash).expiresAt(EXPIRES_AT).build();
+        return EmailVerificationTokenEntity.builder().account(account).tokenHash(tokenHash).expiresAt(EXPIRES_AT)
+                .build();
     }
 
     @Test

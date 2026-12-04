@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.email_verification;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -29,6 +29,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountRepository;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidCredentialsException;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidEmailVerificationTokenException;
 import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationRequested;
@@ -189,12 +191,14 @@ class EmailVerificationServiceTest {
     }
 
     private void prepareVerificationToken(Instant expiresAt) {
-        when(emailVerificationTokenRepository.findByTokenHash(tokenHash)).thenReturn(Optional.of(createToken(expiresAt)));
+        when(emailVerificationTokenRepository.findByTokenHash(tokenHash))
+                .thenReturn(Optional.of(createToken(expiresAt)));
         when(userAccountRepository.findByIdForUpdate(account.getId())).thenReturn(Optional.of(account));
     }
 
     private EmailVerificationTokenEntity createToken(Instant expiresAt) {
-        return EmailVerificationTokenEntity.builder().account(account).tokenHash(tokenHash).expiresAt(expiresAt).build();
+        return EmailVerificationTokenEntity.builder().account(account).tokenHash(tokenHash).expiresAt(expiresAt)
+                .build();
     }
 
     private String calculateSha256Hash(String rawToken) throws Exception {

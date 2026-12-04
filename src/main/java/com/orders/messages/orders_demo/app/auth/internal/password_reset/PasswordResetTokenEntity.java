@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.auth.internal;
+package com.orders.messages.orders_demo.app.auth.internal.password_reset;
 
 import java.time.Instant;
 import java.util.Objects;
@@ -7,6 +7,8 @@ import java.util.UUID;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.OnDelete;
 import org.hibernate.annotations.OnDeleteAction;
+
+import com.orders.messages.orders_demo.app.auth.internal.UserAccountEntity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -20,10 +22,10 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
 @Entity
-@Table(name = "access_token", uniqueConstraints = {
-        @UniqueConstraint(name = "uk_token_hash", columnNames = "token_hash")
+@Table(name = "password_reset_token", uniqueConstraints = {
+        @UniqueConstraint(name = "uk_password_reset_token_hash", columnNames = "token_hash")
 })
-public class AccessTokenEntity {
+public class PasswordResetTokenEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
@@ -48,7 +50,7 @@ public class AccessTokenEntity {
         private String tokenHash;
         private Instant expiresAt;
 
-        public AccessTokenEntity build() {
+        public PasswordResetTokenEntity build() {
             if (account == null) {
                 throw new IllegalStateException("Account is required.");
             }
@@ -58,7 +60,7 @@ public class AccessTokenEntity {
             if (expiresAt == null) {
                 throw new IllegalStateException("Expiration date is required.");
             }
-            return new AccessTokenEntity(this);
+            return new PasswordResetTokenEntity(this);
         }
 
         public Builder id(UUID id) {
@@ -89,14 +91,14 @@ public class AccessTokenEntity {
         return new Builder();
     }
 
-    private AccessTokenEntity(Builder b) {
+    private PasswordResetTokenEntity(Builder b) {
         this.id = b.id;
         this.account = b.account;
         this.tokenHash = b.tokenHash;
         this.expiresAt = b.expiresAt;
     }
 
-    protected AccessTokenEntity() {
+    protected PasswordResetTokenEntity() {
     }
 
     public UUID getId() {
@@ -121,14 +123,14 @@ public class AccessTokenEntity {
 
     @Override
     public int hashCode() {
-        return AccessTokenEntity.class.hashCode();
+        return PasswordResetTokenEntity.class.hashCode();
     }
 
     @Override
     public boolean equals(Object obj) {
         if (this == obj)
             return true;
-        if (!(obj instanceof AccessTokenEntity other))
+        if (!(obj instanceof PasswordResetTokenEntity other))
             return false;
         if (this.id == other.id && other.id == null)
             return false;

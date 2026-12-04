@@ -29,6 +29,7 @@ import com.orders.messages.orders_demo.app.PostgresContainer;
 import com.orders.messages.orders_demo.app.auth.api.ChangePasswordRequest;
 import com.orders.messages.orders_demo.app.auth.api.LoginRequest;
 import com.orders.messages.orders_demo.app.auth.api.RegisterRequest;
+import com.orders.messages.orders_demo.app.auth.internal.access_token.AccessTokenRepository;
 import com.orders.messages.orders_demo.app.auth.internal.exceptions.InvalidCredentialsException;
 import com.orders.messages.orders_demo.app.auth.internal.mail.EmailVerificationEmailSender;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
@@ -43,7 +44,6 @@ class AuthServiceIntegrationTest extends PostgresContainer {
     private EntityManager entityManager;
     @MockitoBean
     private EmailVerificationEmailSender emailVerificationEmailSender;
-
 
     @Autowired
     private AuthService authService;
