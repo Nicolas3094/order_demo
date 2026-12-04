@@ -3,14 +3,8 @@ package com.orders.messages.orders_demo.app.payment.internal.cancellation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import java.io.IOException;
 import java.math.BigDecimal;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.util.UUID;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,9 +12,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.StripeHttpStub;
+import com.orders.messages.orders_demo.app.StripeHttpTestConfiguration;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
@@ -41,13 +39,17 @@ import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProv
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
-import com.stripe.StripeClient;
 import com.stripe.exception.ApiException;
 import com.stripe.exception.InvalidRequestException;
-import com.sun.net.httpserver.HttpServer;
 
 /** Exercises cancellation with real database transactions and the Stripe SDK against a local HTTP server. */
+@Import(StripeHttpTestConfiguration.class)
+@TestPropertySource(properties = {
+        "payments.reconciliation.initial-delay=3600000",
+        "payments.expiration.initial-delay=3600000"
+})
 class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
+
     private static final String CHECKOUT_ID = "cs_test_cancellation";
     private static final String SESSION_PATH = "/v1/checkout/sessions/" + CHECKOUT_ID;
     private static final String PROVIDER_ERROR = """
@@ -71,27 +73,18 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
     @Autowired
     private TransactionTemplate transactionTemplate;
 
+    @Autowired
     private PaymentCancellationService paymentCancellationService;
-    private HttpServer stripeServer;
-    private final BlockingQueue<StripeResponse> stripeResponses = new LinkedBlockingQueue<>();
-    private final BlockingQueue<StripeRequest> stripeRequests = new LinkedBlockingQueue<>();
+    @Autowired
+    private StripeHttpStub stripeStub;
     private UUID customerId;
     private UUID productId;
     private UUID orderId;
     private UUID paymentId;
 
     @BeforeEach
-    void setUp() throws IOException {
-        startStripeServer();
-        var stripeClient = StripeClient.builder()
-                .setApiKey("sk_test_cancellation")
-                .setApiBase("http://127.0.0.1:" + stripeServer.getAddress().getPort())
-                .setConnectTimeout(2000)
-                .setReadTimeout(2000)
-                .setMaxNetworkRetries(0)
-                .build();
-        paymentCancellationService = new PaymentCancellationService(
-                stripeClient, paymentAttemptRepository, paymentAttemptTransitionService);
+    void setUp() {
+        stripeStub.reset();
         transactionTemplate.executeWithoutResult(transactionStatus -> {
             var customer = customerRepository.saveAndFlush(
                     new CustomerEntity(UUID.randomUUID() + "@example.com", "Cancellation customer"));
@@ -128,7 +121,6 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
 
     @AfterEach
     void cleanUp() {
-        stripeServer.stop(0);
         transactionTemplate.executeWithoutResult(transactionStatus -> {
             paymentAttemptRepository.deleteAll(paymentAttemptRepository.findByOrderId(orderId));
             paymentAttemptRepository.flush();
@@ -141,51 +133,51 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldExpireRemoteCheckoutThenCancelPaymentRestoreStockAndReturnOrderToPending() throws Exception {
-        enqueueCheckout("open", "unpaid");
-        enqueueCheckout("expired", "unpaid");
+        configureCheckoutLookup("open", "unpaid");
+        configureCheckoutExpiration("expired", "unpaid");
 
         var cancelledPaymentResponse = paymentCancellationService.cancelPayment(orderId, paymentId);
 
         assertThat(cancelledPaymentResponse.id()).isEqualTo(paymentId);
         assertThat(cancelledPaymentResponse.status()).isEqualTo(PaymentStatus.CANCELLED);
-        assertThat(awaitStripeRequest()).isEqualTo(new StripeRequest("GET", SESSION_PATH));
-        assertThat(awaitStripeRequest()).isEqualTo(new StripeRequest("POST", SESSION_PATH + "/expire"));
-        assertThat(stripeRequests).isEmpty();
+        assertStripeRequest("GET", SESSION_PATH);
+        assertStripeRequest("POST", SESSION_PATH + "/expire");
+        assertThat(stripeStub.receivedRequests()).isEmpty();
         assertCancelledCheckout();
     }
 
     @Test
     void shouldCancelLocallyWhenRemoteCheckoutIsAlreadyExpiredWithoutExpiringAgain() throws Exception {
-        enqueueCheckout("expired", "unpaid");
+        configureCheckoutLookup("expired", "unpaid");
 
         paymentCancellationService.cancelPayment(orderId, paymentId);
 
-        assertThat(awaitStripeRequest()).isEqualTo(new StripeRequest("GET", SESSION_PATH));
-        assertThat(stripeRequests).isEmpty();
+        assertStripeRequest("GET", SESSION_PATH);
+        assertThat(stripeStub.receivedRequests()).isEmpty();
         assertCancelledCheckout();
     }
 
     @Test
     void shouldReturnRepeatedCancellationWithoutContactingStripeOrRestoringStockTwice() throws Exception {
-        enqueueCheckout("open", "unpaid");
-        enqueueCheckout("expired", "unpaid");
+        configureCheckoutLookup("open", "unpaid");
+        configureCheckoutExpiration("expired", "unpaid");
         paymentCancellationService.cancelPayment(orderId, paymentId);
-        awaitStripeRequest();
-        awaitStripeRequest();
+        stripeStub.awaitRequest();
+        stripeStub.awaitRequest();
         var cancelledCheckoutState = readCheckoutState();
 
         var repeatedPaymentResponse = paymentCancellationService.cancelPayment(orderId, paymentId);
 
         assertThat(repeatedPaymentResponse.status()).isEqualTo(PaymentStatus.CANCELLED);
         assertThat(readCheckoutState()).isEqualTo(cancelledCheckoutState);
-        assertThat(stripeRequests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @ParameterizedTest
     @CsvSource({ "complete,paid", "complete,unpaid", "open,paid" })
     void shouldRejectNonCancelableRemoteCheckoutWithoutChangingPaymentOrderOrStock(
             String checkoutStatus, String paymentStatus) throws Exception {
-        enqueueCheckout(checkoutStatus, paymentStatus);
+        configureCheckoutLookup(checkoutStatus, paymentStatus);
         var initialCheckoutState = readCheckoutState();
 
         Throwable cancellationFailure = catchThrowable(
@@ -194,13 +186,13 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
         assertThat(cancellationFailure).isInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Closed payments cannot be cancelled.");
         assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
-        assertThat(awaitStripeRequest()).isEqualTo(new StripeRequest("GET", SESSION_PATH));
-        assertThat(stripeRequests).isEmpty();
+        assertStripeRequest("GET", SESSION_PATH);
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
     void shouldKeepReservationWhenRemoteLookupFails() throws Exception {
-        stripeResponses.add(new StripeResponse(500, PROVIDER_ERROR));
+        stripeStub.respondTo("GET", SESSION_PATH, 500, PROVIDER_ERROR);
         var initialCheckoutState = readCheckoutState();
 
         Throwable cancellationFailure = catchThrowable(
@@ -209,14 +201,14 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
         assertThat(cancellationFailure).isInstanceOf(PaymentProviderException.class)
                 .hasCauseInstanceOf(ApiException.class);
         assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
-        assertThat(awaitStripeRequest()).isEqualTo(new StripeRequest("GET", SESSION_PATH));
-        assertThat(stripeRequests).isEmpty();
+        assertStripeRequest("GET", SESSION_PATH);
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
     void shouldKeepReservationWhenRemoteExpirationFails() throws Exception {
-        enqueueCheckout("open", "unpaid");
-        stripeResponses.add(new StripeResponse(500, PROVIDER_ERROR));
+        configureCheckoutLookup("open", "unpaid");
+        stripeStub.respondTo("POST", SESSION_PATH + "/expire", 500, PROVIDER_ERROR);
         var initialCheckoutState = readCheckoutState();
 
         Throwable cancellationFailure = catchThrowable(
@@ -225,17 +217,17 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
         assertThat(cancellationFailure).isInstanceOf(PaymentProviderException.class)
                 .hasCauseInstanceOf(ApiException.class);
         assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
-        assertThat(awaitStripeRequest()).isEqualTo(new StripeRequest("GET", SESSION_PATH));
-        assertThat(awaitStripeRequest()).isEqualTo(new StripeRequest("POST", SESSION_PATH + "/expire"));
-        assertThat(stripeRequests).isEmpty();
+        assertStripeRequest("GET", SESSION_PATH);
+        assertStripeRequest("POST", SESSION_PATH + "/expire");
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
     void shouldKeepReservationWhenStripeRejectsExpirationAfterInitialOpenLookup() throws Exception {
-        enqueueCheckout("open", "unpaid");
-        stripeResponses.add(new StripeResponse(400, """
+        configureCheckoutLookup("open", "unpaid");
+        stripeStub.respondTo("POST", SESSION_PATH + "/expire", 400, """
                 {"error":{"type":"invalid_request_error","message":"Session is no longer open."}}
-                """));
+                """);
         var initialCheckoutState = readCheckoutState();
 
         Throwable cancellationFailure = catchThrowable(
@@ -244,14 +236,14 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
         assertThat(cancellationFailure).isInstanceOf(PaymentProviderException.class)
                 .hasCauseInstanceOf(InvalidRequestException.class);
         assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
-        assertThat(awaitStripeRequest()).isEqualTo(new StripeRequest("GET", SESSION_PATH));
-        assertThat(awaitStripeRequest()).isEqualTo(new StripeRequest("POST", SESSION_PATH + "/expire"));
+        assertStripeRequest("GET", SESSION_PATH);
+        assertStripeRequest("POST", SESSION_PATH + "/expire");
     }
 
     @Test
     void shouldNotCancelLocallyWhenExpirationResponseIsNotExpired() {
-        enqueueCheckout("open", "unpaid");
-        enqueueCheckout("open", "unpaid");
+        configureCheckoutLookup("open", "unpaid");
+        configureCheckoutExpiration("open", "unpaid");
         var initialCheckoutState = readCheckoutState();
 
         Throwable cancellationFailure = catchThrowable(
@@ -266,8 +258,8 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
     void shouldRollBackLocalCancellationAfterRemoteExpirationAndCompleteItOnRetry() throws Exception {
         transactionTemplate.executeWithoutResult(
                 transactionStatus -> orderRepository.findById(orderId).orElseThrow().markAsPending());
-        enqueueCheckout("open", "unpaid");
-        enqueueCheckout("expired", "unpaid");
+        configureCheckoutLookup("open", "unpaid");
+        configureCheckoutExpiration("expired", "unpaid");
         var stateBeforeLocalFailure = readCheckoutState();
 
         Throwable cancellationFailure = catchThrowable(
@@ -275,17 +267,17 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
 
         assertThat(cancellationFailure).isInstanceOf(InvalidOrderStateException.class);
         assertThat(readCheckoutState()).isEqualTo(stateBeforeLocalFailure);
-        assertThat(awaitStripeRequest()).isEqualTo(new StripeRequest("GET", SESSION_PATH));
-        assertThat(awaitStripeRequest()).isEqualTo(new StripeRequest("POST", SESSION_PATH + "/expire"));
+        assertStripeRequest("GET", SESSION_PATH);
+        assertStripeRequest("POST", SESSION_PATH + "/expire");
 
         transactionTemplate.executeWithoutResult(
                 transactionStatus -> orderRepository.findById(orderId).orElseThrow().paymentInProgress());
-        enqueueCheckout("expired", "unpaid");
+        configureCheckoutLookup("expired", "unpaid");
 
         paymentCancellationService.cancelPayment(orderId, paymentId);
 
-        assertThat(awaitStripeRequest()).isEqualTo(new StripeRequest("GET", SESSION_PATH));
-        assertThat(stripeRequests).isEmpty();
+        assertStripeRequest("GET", SESSION_PATH);
+        assertThat(stripeStub.receivedRequests()).isEmpty();
         assertCancelledCheckout();
     }
 
@@ -299,7 +291,7 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
         assertThat(cancellationFailure).isInstanceOf(IllegalStateException.class)
                 .hasMessage("Payment cancellation must run outside a database transaction.");
         assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
-        assertThat(stripeRequests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
@@ -312,7 +304,7 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
 
         assertThat(cancellationFailure).isInstanceOf(PaymentNotFoundException.class);
         assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
-        assertThat(stripeRequests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
@@ -326,42 +318,28 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
         assertThat(cancellationFailure).isInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Closed payments cannot be cancelled.");
         assertThat(readCheckoutState()).isEqualTo(paidCheckoutState);
-        assertThat(stripeRequests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
-    private void startStripeServer() throws IOException {
-        stripeServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        stripeServer.createContext("/v1/checkout/sessions", exchange -> {
-            exchange.getRequestBody().readAllBytes();
-            stripeRequests.add(new StripeRequest(exchange.getRequestMethod(), exchange.getRequestURI().getPath()));
-            StripeResponse stripeResponse;
-            try {
-                stripeResponse = stripeResponses.poll(5, TimeUnit.SECONDS);
-            } catch (InterruptedException interruption) {
-                Thread.currentThread().interrupt();
-                throw new IOException("Stripe test server interrupted.", interruption);
-            }
-            assertThat(stripeResponse).as("Every Stripe request must have a configured response").isNotNull();
-            byte[] responseBytes = stripeResponse.body().getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(stripeResponse.statusCode(), responseBytes.length);
-            try (var responseStream = exchange.getResponseBody()) {
-                responseStream.write(responseBytes);
-            }
-        });
-        stripeServer.start();
+    private void configureCheckoutLookup(String checkoutStatus, String paymentStatus) {
+        stripeStub.respondTo("GET", SESSION_PATH, 200, checkoutSessionJson(checkoutStatus, paymentStatus));
     }
 
-    private void enqueueCheckout(String checkoutStatus, String paymentStatus) {
-        stripeResponses.add(new StripeResponse(200, """
+    private void configureCheckoutExpiration(String checkoutStatus, String paymentStatus) {
+        stripeStub.respondTo("POST", SESSION_PATH + "/expire", 200, checkoutSessionJson(checkoutStatus, paymentStatus));
+    }
+
+    private String checkoutSessionJson(String checkoutStatus, String paymentStatus) {
+        return """
                 {"id":"%s","object":"checkout.session","status":"%s","payment_status":"%s"}
-                """.formatted(CHECKOUT_ID, checkoutStatus, paymentStatus)));
+                """.formatted(CHECKOUT_ID, checkoutStatus, paymentStatus);
     }
 
-    private StripeRequest awaitStripeRequest() throws InterruptedException {
-        var stripeRequest = stripeRequests.poll(5, TimeUnit.SECONDS);
-        assertThat(stripeRequest).as("Stripe request must reach the local server").isNotNull();
-        return stripeRequest;
+    private void assertStripeRequest(String expectedMethod, String expectedPath) throws InterruptedException {
+        var stripeRequest = stripeStub.awaitRequest();
+
+        assertThat(stripeRequest.method()).isEqualTo(expectedMethod);
+        assertThat(stripeRequest.path()).isEqualTo(expectedPath);
     }
 
     private void assertCancelledCheckout() {
@@ -390,12 +368,6 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
                     order.getStatus(), order.getVersion(), order.getAmountTotal(),
                     productRepository.findById(productId).orElseThrow().getQuantity());
         });
-    }
-
-    private record StripeResponse(int statusCode, String body) {
-    }
-
-    private record StripeRequest(String method, String path) {
     }
 
     private record CheckoutState(PaymentStatus paymentStatus, Long paymentVersion, String providerRef,

@@ -1,62 +1,54 @@
 package com.orders.messages.orders_demo.app.payment.internal.provider.stripe;
 
+import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.failedAsyncEvent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.UUID;
-import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.failedAsyncEvent;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.nio.charset.StandardCharsets;
-import java.util.Map;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 
-import com.orders.messages.orders_demo.app.StripeTestBase;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.orders.messages.orders_demo.app.StripeHttpStub;
+import com.orders.messages.orders_demo.app.StripeHttpTestConfiguration;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderLookup;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderOutcome;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderResult;
+import com.stripe.StripeClient;
 import com.stripe.exception.ApiException;
-import com.sun.net.httpserver.HttpExchange;
 
 /** Verifies real SDK requests and Stripe JSON parsing against a local server, without external credentials. */
-class StripePaymentProviderGatewayIntegrationTest extends StripeTestBase {
+@SpringJUnitConfig(StripeHttpTestConfiguration.class)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class StripePaymentProviderGatewayIntegrationTest {
     private static final String CHECKOUT_ID = "cs_test_lookup";
     private static final String PAYMENT_INTENT_ID = "pi_test_lookup";
     private static final String SESSION_PATH = "/v1/checkout/sessions/" + CHECKOUT_ID;
     private static final String INTENT_PATH = "/v1/payment_intents/" + PAYMENT_INTENT_ID;
     private StripePaymentProviderGateway stripePaymentProviderGateway;
     private PaymentProviderLookup paymentLookup;
-    private String paymentIntentResponse;
-    private int paymentIntentStatus;
-    private String eventsResponse;
-    private int eventsStatus;
-    private final BlockingQueue<GatewayRequest> gatewayRequests = new LinkedBlockingQueue<>();
+    @Autowired
+    private StripeHttpStub stripeStub;
+    @Autowired
+    private StripeClient stripeClient;
 
     @BeforeEach
-    void configureLookupServer() {
-        paymentIntentStatus = 200;
-        eventsStatus = 200;
-        eventsResponse = "{\"object\":\"list\",\"data\":[],\"has_more\":false,\"url\":\"/v1/events\"}";
-        paymentIntentResponse = """
+    void setUp() {
+        stripeStub.reset();
+        stripeStub.respondTo("GET", "/v1/events", 200,
+                "{\"object\":\"list\",\"data\":[],\"has_more\":false,\"url\":\"/v1/events\"}");
+        stripeStub.respondTo("GET", INTENT_PATH, 200, """
                 {"id":"pi_test_lookup","object":"payment_intent","status":"succeeded",
                  "amount":24600,"amount_received":24600,"currency":"mxn"}
-                """;
-        stripeServer.removeContext("/v1/checkout/sessions");
-        stripeServer.createContext("/v1/checkout/sessions",
-                exchange -> respondToStripeRequest(exchange, responseStatus, responseBody));
-        stripeServer.createContext("/v1/payment_intents",
-                exchange -> respondToStripeRequest(exchange, paymentIntentStatus, paymentIntentResponse));
-        stripeServer.createContext("/v1/events",
-                exchange -> respondToStripeRequest(exchange, eventsStatus, eventsResponse));
+                """);
         stripePaymentProviderGateway = new StripePaymentProviderGateway(stripeClient, new StripeAmountConverter(), new StripeAsyncPaymentFailureLookup(stripeClient));
         paymentLookup = new PaymentProviderLookup(PaymentProvider.STRIPE, CHECKOUT_ID, null,
                 new BigDecimal("246.00"), Currency.MXN);
@@ -64,70 +56,70 @@ class StripePaymentProviderGatewayIntegrationTest extends StripeTestBase {
 
     @Test
     void shouldReadCompletedSessionAndSucceededIntentThroughSdkAndConfirmMatchingPayment() throws Exception {
-        responseBody = checkoutResponse("complete", "paid");
+        stripeStub.respondTo("GET", SESSION_PATH, 200, checkoutResponse("complete", "paid"));
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
         assertThat(providerResult).isEqualTo(new PaymentProviderResult(
                 PaymentProviderOutcome.SUCCEEDED, PAYMENT_INTENT_ID, null, null));
-        var checkoutRequest = awaitStripeRequest();
+        var checkoutRequest = stripeStub.awaitRequest();
         assertThat(checkoutRequest.method()).isEqualTo("GET");
         assertThat(checkoutRequest.path()).isEqualTo(SESSION_PATH);
         assertThat(checkoutRequest.authorization()).isEqualTo("Bearer sk_test_local_http_stub");
         assertThat(checkoutRequest.idempotencyKey()).isNull();
-        var paymentIntentRequest = awaitStripeRequest();
+        var paymentIntentRequest = stripeStub.awaitRequest();
         assertThat(paymentIntentRequest.method()).isEqualTo("GET");
         assertThat(paymentIntentRequest.path()).isEqualTo(INTENT_PATH);
-        assertThat(gatewayRequests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
     void shouldConfirmExpiredCheckoutWithoutRequestingPaymentIntent() throws Exception {
-        responseBody = checkoutResponse("expired", "unpaid");
+        stripeStub.respondTo("GET", SESSION_PATH, 200, checkoutResponse("expired", "unpaid"));
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
         assertThat(providerResult.outcome()).isEqualTo(PaymentProviderOutcome.CANCELLED);
-        assertThat(awaitStripeRequest().path()).isEqualTo(SESSION_PATH);
-        assertThat(gatewayRequests).isEmpty();
+        assertThat(stripeStub.awaitRequest().path()).isEqualTo(SESSION_PATH);
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
     void shouldKeepOpenCheckoutPendingWithoutCreatingOrExpiringAnything() throws Exception {
-        responseBody = checkoutResponse("open", "unpaid");
+        stripeStub.respondTo("GET", SESSION_PATH, 200, checkoutResponse("open", "unpaid"));
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
         assertThat(providerResult.outcome()).isEqualTo(PaymentProviderOutcome.PENDING);
-        var checkoutRequest = awaitStripeRequest();
+        var checkoutRequest = stripeStub.awaitRequest();
         assertThat(checkoutRequest.method()).isEqualTo("GET");
         assertThat(checkoutRequest.path()).isEqualTo(SESSION_PATH);
-        assertThat(gatewayRequests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
     void shouldKeepCompletedCheckoutUnknownWhenReceivedAmountDoesNotMatch() throws Exception {
-        responseBody = checkoutResponse("complete", "paid");
-        paymentIntentResponse = """
+        stripeStub.respondTo("GET", SESSION_PATH, 200, checkoutResponse("complete", "paid"));
+        stripeStub.respondTo("GET", INTENT_PATH, 200, """
                 {"id":"pi_test_lookup","object":"payment_intent","status":"succeeded",
                  "amount":24600,"amount_received":24500,"currency":"mxn"}
-                """;
+                """);
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
         assertThat(providerResult.outcome()).isEqualTo(PaymentProviderOutcome.UNKNOWN);
-        assertThat(awaitStripeRequest().path()).isEqualTo(SESSION_PATH);
-        assertThat(awaitStripeRequest().path()).isEqualTo(INTENT_PATH);
-        assertThat(gatewayRequests).isEmpty();
+        assertThat(stripeStub.awaitRequest().path()).isEqualTo(SESSION_PATH);
+        assertThat(stripeStub.awaitRequest().path()).isEqualTo(INTENT_PATH);
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
     void shouldKeepCompletedCheckoutPendingWhenIntentIsStillProcessing() {
-        responseBody = checkoutResponse("complete", "unpaid");
-        paymentIntentResponse = """
+        stripeStub.respondTo("GET", SESSION_PATH, 200, checkoutResponse("complete", "unpaid"));
+        stripeStub.respondTo("GET", INTENT_PATH, 200, """
                 {"id":"pi_test_lookup","object":"payment_intent","status":"processing",
                  "amount":24600,"amount_received":0,"currency":"mxn"}
-                """;
+                """);
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
@@ -136,73 +128,70 @@ class StripePaymentProviderGatewayIntegrationTest extends StripeTestBase {
 
     @Test
     void shouldPreserveStripeErrorWhenSessionLookupFailsWithoutRetrying() throws Exception {
-        responseStatus = 500;
-        responseBody = providerError();
+        stripeStub.respondTo("GET", SESSION_PATH, 500, providerError());
 
         Throwable lookupFailure = catchThrowable(() -> stripePaymentProviderGateway.lookupPayment(paymentLookup));
 
         assertThat(lookupFailure).isInstanceOf(PaymentProviderException.class)
                 .hasCauseInstanceOf(ApiException.class);
-        assertThat(awaitStripeRequest().path()).isEqualTo(SESSION_PATH);
-        assertThat(gatewayRequests).isEmpty();
+        assertThat(stripeStub.awaitRequest().path()).isEqualTo(SESSION_PATH);
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
     void shouldPreserveStripeErrorWhenIntentLookupFailsWithoutConfirmingSuccess() throws Exception {
-        responseBody = checkoutResponse("complete", "paid");
-        paymentIntentStatus = 500;
-        paymentIntentResponse = providerError();
+        stripeStub.respondTo("GET", SESSION_PATH, 200, checkoutResponse("complete", "paid"));
+        stripeStub.respondTo("GET", INTENT_PATH, 500, providerError());
 
         Throwable lookupFailure = catchThrowable(() -> stripePaymentProviderGateway.lookupPayment(paymentLookup));
 
         assertThat(lookupFailure).isInstanceOf(PaymentProviderException.class)
                 .hasCauseInstanceOf(ApiException.class);
-        assertThat(awaitStripeRequest().path()).isEqualTo(SESSION_PATH);
-        assertThat(awaitStripeRequest().path()).isEqualTo(INTENT_PATH);
-        assertThat(gatewayRequests).isEmpty();
+        assertThat(stripeStub.awaitRequest().path()).isEqualTo(SESSION_PATH);
+        assertThat(stripeStub.awaitRequest().path()).isEqualTo(INTENT_PATH);
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
     void shouldReadFailureEventsThroughSdkAndConfirmMatchingAsyncFailure() throws Exception {
-        responseBody = checkoutResponse("complete", "unpaid");
-        paymentIntentResponse = failedIntentResponse();
-        eventsResponse = failedEventList(CHECKOUT_ID, PAYMENT_INTENT_ID);
+        stripeStub.respondTo("GET", SESSION_PATH, 200, checkoutResponse("complete", "unpaid"));
+        stripeStub.respondTo("GET", INTENT_PATH, 200, failedIntentResponse());
+        stripeStub.respondTo("GET", "/v1/events", 200, failedEventList(CHECKOUT_ID, PAYMENT_INTENT_ID));
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
         assertThat(providerResult).isEqualTo(new PaymentProviderResult(
                 PaymentProviderOutcome.FAILED, null, 402, "Stripe asynchronous payment failed."));
-        assertThat(awaitStripeRequest().path()).isEqualTo(SESSION_PATH);
-        assertThat(awaitStripeRequest().path()).isEqualTo(INTENT_PATH);
-        var eventsRequest = awaitStripeRequest();
+        assertThat(stripeStub.awaitRequest().path()).isEqualTo(SESSION_PATH);
+        assertThat(stripeStub.awaitRequest().path()).isEqualTo(INTENT_PATH);
+        var eventsRequest = stripeStub.awaitRequest();
         assertThat(eventsRequest.method()).isEqualTo("GET");
         assertThat(eventsRequest.path()).isEqualTo("/v1/events");
-        assertThat(eventsRequest.form()).containsEntry("type", "checkout.session.async_payment_failed")
+        assertThat(eventsRequest.queryParameters()).containsEntry("type", "checkout.session.async_payment_failed")
                 .containsEntry("limit", "100");
-        assertThat(gatewayRequests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
     void shouldKeepReservationWhenFailureEventBelongsToAnotherIntent() throws Exception {
-        responseBody = checkoutResponse("complete", "unpaid");
-        paymentIntentResponse = failedIntentResponse();
-        eventsResponse = failedEventList(CHECKOUT_ID, "pi_another_intent");
+        stripeStub.respondTo("GET", SESSION_PATH, 200, checkoutResponse("complete", "unpaid"));
+        stripeStub.respondTo("GET", INTENT_PATH, 200, failedIntentResponse());
+        stripeStub.respondTo("GET", "/v1/events", 200, failedEventList(CHECKOUT_ID, "pi_another_intent"));
 
         var providerResult = stripePaymentProviderGateway.lookupPayment(paymentLookup);
 
         assertThat(providerResult.outcome()).isEqualTo(PaymentProviderOutcome.PENDING);
-        assertThat(awaitStripeRequest().path()).isEqualTo(SESSION_PATH);
-        assertThat(awaitStripeRequest().path()).isEqualTo(INTENT_PATH);
-        assertThat(awaitStripeRequest().path()).isEqualTo("/v1/events");
-        assertThat(gatewayRequests).isEmpty();
+        assertThat(stripeStub.awaitRequest().path()).isEqualTo(SESSION_PATH);
+        assertThat(stripeStub.awaitRequest().path()).isEqualTo(INTENT_PATH);
+        assertThat(stripeStub.awaitRequest().path()).isEqualTo("/v1/events");
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
     void shouldPreserveEventApiErrorWithoutReturningConfirmedFailure() throws Exception {
-        responseBody = checkoutResponse("complete", "unpaid");
-        paymentIntentResponse = failedIntentResponse();
-        eventsStatus = 500;
-        eventsResponse = providerError();
+        stripeStub.respondTo("GET", SESSION_PATH, 200, checkoutResponse("complete", "unpaid"));
+        stripeStub.respondTo("GET", INTENT_PATH, 200, failedIntentResponse());
+        stripeStub.respondTo("GET", "/v1/events", 500, providerError());
 
         Throwable lookupFailure = catchThrowable(() -> stripePaymentProviderGateway.lookupPayment(paymentLookup));
 
@@ -237,27 +226,4 @@ class StripePaymentProviderGatewayIntegrationTest extends StripeTestBase {
                 """;
     }
 
-    private void respondToStripeRequest(HttpExchange exchange, int statusCode, String body) throws IOException {
-        exchange.getRequestBody().readAllBytes();
-        gatewayRequests.add(new GatewayRequest(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
-                exchange.getRequestHeaders().getFirst("Authorization"),
-                exchange.getRequestHeaders().getFirst("Idempotency-Key"),
-                exchange.getRequestURI().getRawQuery() == null ? Map.of() : decodeForm(exchange.getRequestURI().getRawQuery())));
-        byte[] responseBytes = body.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "application/json");
-        exchange.sendResponseHeaders(statusCode, responseBytes.length);
-        try (var responseStream = exchange.getResponseBody()) {
-            responseStream.write(responseBytes);
-        }
-    }
-
-    private GatewayRequest awaitStripeRequest() throws InterruptedException {
-        var stripeRequest = gatewayRequests.poll(5, TimeUnit.SECONDS);
-        assertThat(stripeRequest).as("Stripe lookup must reach the local server").isNotNull();
-        return stripeRequest;
-    }
-
-    private record GatewayRequest(String method, String path, String authorization, String idempotencyKey,
-            Map<String, String> form) {
-    }
 }

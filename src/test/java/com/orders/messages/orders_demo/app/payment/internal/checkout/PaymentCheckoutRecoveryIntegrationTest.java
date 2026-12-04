@@ -6,15 +6,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 
-import java.io.IOException;
 import java.math.BigDecimal;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.UUID;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,16 +16,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.StripeHttpStub;
+import com.orders.messages.orders_demo.app.StripeHttpTestConfiguration;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
@@ -50,11 +43,8 @@ import com.orders.messages.orders_demo.app.payment.internal.reconciliation.Payme
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
-import com.stripe.StripeClient;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
 
-@Import(PaymentCheckoutRecoveryIntegrationTest.StripeRecoveryTestConfiguration.class)
+@Import(StripeHttpTestConfiguration.class)
 @TestPropertySource(properties = {
         "payments.reconciliation.initial-delay=3600000",
         "payments.expiration.initial-delay=3600000"
@@ -85,7 +75,7 @@ class PaymentCheckoutRecoveryIntegrationTest extends PostgresContainer {
     @Autowired
     private TransactionTemplate transactionTemplate;
     @Autowired
-    private StripeRecoveryStub stripeStub;
+    private StripeHttpStub stripeStub;
     @MockitoSpyBean
     private PaymentCheckoutStateService checkoutStateService;
     @MockitoSpyBean
@@ -99,9 +89,8 @@ class PaymentCheckoutRecoveryIntegrationTest extends PostgresContainer {
 
     @BeforeEach
     void setUp() {
-        stripeStub.requests.clear();
-        stripeStub.lookupStatus = "open";
-        stripeStub.lookupPaymentStatus = "unpaid";
+        stripeStub.reset();
+        stripeStub.respondTo("POST", "/v1/checkout/sessions", 200, checkoutSessionJson("open", "unpaid"));
         createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, UUID.randomUUID().toString());
         transactionTemplate.executeWithoutResult(transactionStatus -> {
             var customer = customerRepository.saveAndFlush(
@@ -185,7 +174,7 @@ class PaymentCheckoutRecoveryIntegrationTest extends PostgresContainer {
 
         assertThat(recoveredCheckout).contains(createdCheckout);
         assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
-        assertThat(stripeStub.requests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @ParameterizedTest
@@ -203,7 +192,7 @@ class PaymentCheckoutRecoveryIntegrationTest extends PostgresContainer {
 
         assertThat(recoveredCheckout).isEmpty();
         assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
-        assertThat(stripeStub.requests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
@@ -216,7 +205,7 @@ class PaymentCheckoutRecoveryIntegrationTest extends PostgresContainer {
 
         assertThat(recoveredCheckout).isEmpty();
         assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
-        assertThat(stripeStub.requests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
@@ -232,15 +221,19 @@ class PaymentCheckoutRecoveryIntegrationTest extends PostgresContainer {
 
         assertThat(recoveredCheckout).isEmpty();
         assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
-        assertThat(stripeStub.requests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
     void shouldRecoverMissingCheckoutInJobThenConfirmSuccessfulPayment() throws Exception {
         createCheckoutWithFailedAssociation();
         var originalRequest = stripeStub.awaitRequest();
-        stripeStub.lookupStatus = "complete";
-        stripeStub.lookupPaymentStatus = "paid";
+        stripeStub.respondTo("GET", "/v1/checkout/sessions/" + CHECKOUT_ID, 200,
+                checkoutSessionJson("complete", "paid"));
+        stripeStub.respondTo("GET", "/v1/payment_intents/pi_test_recovery", 200, """
+                {"id":"pi_test_recovery","object":"payment_intent","status":"succeeded",
+                 "amount":24600,"amount_received":24600,"currency":"mxn"}
+                """);
         markPaymentDueForReconciliation();
 
         paymentReconciliationJob.reconcileProcessingPayments();
@@ -268,7 +261,7 @@ class PaymentCheckoutRecoveryIntegrationTest extends PostgresContainer {
         paymentReconciliationJob.reconcileProcessingPayments();
 
         assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
-        assertThat(stripeStub.requests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
@@ -287,7 +280,7 @@ class PaymentCheckoutRecoveryIntegrationTest extends PostgresContainer {
         assertThat(retryFailure).isInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Checkout recovery requires manual provider confirmation.");
         assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
-        assertThat(stripeStub.requests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
@@ -344,69 +337,10 @@ class PaymentCheckoutRecoveryIntegrationTest extends PostgresContainer {
             OrderStatus orderStatus, Long orderVersion, Long stock) {
     }
 
-    @TestConfiguration(proxyBeanMethods = false)
-    static class StripeRecoveryTestConfiguration {
-        @Bean(destroyMethod = "close")
-        StripeRecoveryStub stripeRecoveryStub() throws IOException {
-            return new StripeRecoveryStub();
-        }
-
-        @Bean
-        @Primary
-        StripeClient recoveryStripeClient(StripeRecoveryStub stripeStub) {
-            return StripeClient.builder()
-                    .setApiKey("sk_test_recovery")
-                    .setApiBase("http://127.0.0.1:" + stripeStub.server.getAddress().getPort())
-                    .setMaxNetworkRetries(0)
-                    .setReadTimeout(2000)
-                    .setConnectTimeout(2000)
-                    .build();
-        }
-    }
-
-    static final class StripeRecoveryStub implements AutoCloseable {
-        private final HttpServer server;
-        private final BlockingQueue<StripeRequest> requests = new LinkedBlockingQueue<>();
-        private volatile String lookupStatus = "open";
-        private volatile String lookupPaymentStatus = "unpaid";
-
-        StripeRecoveryStub() throws IOException {
-            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext("/v1/checkout/sessions", exchange -> respond(exchange, """
-                    {"id":"cs_test_recovery","object":"checkout.session","url":"https://checkout.stripe.test/recovery",
-                     "status":"%s","payment_status":"%s","payment_intent":"pi_test_recovery"}
-                    """.formatted(lookupStatus, lookupPaymentStatus)));
-            server.createContext("/v1/payment_intents", exchange -> respond(exchange, """
-                    {"id":"pi_test_recovery","object":"payment_intent","status":"succeeded",
-                     "amount":24600,"amount_received":24600,"currency":"mxn"}
-                    """));
-            server.start();
-        }
-
-        private void respond(HttpExchange exchange, String body) throws IOException {
-            String requestBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            requests.add(new StripeRequest(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
-                    exchange.getRequestHeaders().getFirst("Idempotency-Key"), requestBody));
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, bytes.length);
-            try (var output = exchange.getResponseBody()) {
-                output.write(bytes);
-            }
-        }
-
-        private StripeRequest awaitRequest() throws InterruptedException {
-            var request = requests.poll(5, TimeUnit.SECONDS);
-            assertThat(request).as("Checkout recovery must contact the local Stripe server").isNotNull();
-            return request;
-        }
-
-        @Override
-        public void close() {
-            server.stop(0);
-        }
-    }
-
-    private record StripeRequest(String method, String path, String idempotencyKey, String body) {
+    private static String checkoutSessionJson(String status, String paymentStatus) {
+        return """
+                {"id":"%s","object":"checkout.session","url":"%s",
+                 "status":"%s","payment_status":"%s","payment_intent":"pi_test_recovery"}
+                """.formatted(CHECKOUT_ID, CHECKOUT_URL, status, paymentStatus);
     }
 }

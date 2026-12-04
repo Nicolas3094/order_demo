@@ -78,7 +78,8 @@ public final class StripeHttpStub implements AutoCloseable {
             requests.add(new StripeRequest(method, path,
                     exchange.getRequestHeaders().getFirst("Authorization"),
                     exchange.getRequestHeaders().getFirst("Idempotency-Key"), requestBody,
-                    decodeForm(requestBody)));
+                    decodeForm(requestBody),
+                    decodeForm(exchange.getRequestURI().getRawQuery())));
             var response = responses.getOrDefault(new Route(method, path),
                     new StubResponse(501, "{\"error\":{\"message\":\"Unconfigured Stripe test request\"}}", false));
             if (response.disconnect()) {
@@ -92,7 +93,7 @@ public final class StripeHttpStub implements AutoCloseable {
     }
 
     private static Map<String, String> decodeForm(String body) {
-        if (body.isBlank()) {
+        if (body == null || body.isBlank()) {
             return Map.of();
         }
         return Arrays.stream(body.split("&"))
@@ -107,7 +108,7 @@ public final class StripeHttpStub implements AutoCloseable {
     }
 
     public record StripeRequest(String method, String path, String authorization, String idempotencyKey,
-            String body, Map<String, String> form) {
+            String body, Map<String, String> form, Map<String, String> queryParameters) {
     }
 
     private record Route(String method, String path) {

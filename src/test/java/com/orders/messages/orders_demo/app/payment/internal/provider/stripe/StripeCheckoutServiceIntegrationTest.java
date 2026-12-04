@@ -5,15 +5,44 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.Test;
 
-import com.orders.messages.orders_demo.app.StripeTestBase;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
+
+import com.orders.messages.orders_demo.app.StripeHttpStub;
+import com.orders.messages.orders_demo.app.StripeHttpTestConfiguration;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.stripe.StripeClient;
 import com.stripe.exception.InvalidRequestException;
 
 /** Exercises the real Stripe SDK against a local HTTP stub, without private keys or external calls. */
-class StripeCheckoutServiceIntegrationTest extends StripeTestBase {
+@SpringJUnitConfig(StripeHttpTestConfiguration.class)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class StripeCheckoutServiceIntegrationTest {
+    private static final String SUCCESS_URL = "http://localhost:3000/checkout/success";
+    private static final String CANCEL_URL = "http://localhost:3000/checkout/cancel";
+    private static final String CHECKOUT_URL = "https://checkout.stripe.test/local";
+
+    @Autowired
+    private StripeHttpStub stripeStub;
+    @Autowired
+    private StripeClient stripeClient;
+    private StripeCheckoutService stripeCheckoutService;
+
+    @BeforeEach
+    void setUp() {
+        stripeStub.reset();
+        stripeStub.respondTo("POST", "/v1/checkout/sessions", 200, """
+                {"id":"cs_test_local","object":"checkout.session","url":"https://checkout.stripe.test/local"}
+                """);
+        stripeCheckoutService = new StripeCheckoutService(stripeClient,
+                new StripeProperties("sk_test_local_http_stub", "whsec_test_local", SUCCESS_URL, CANCEL_URL),
+                new StripeAmountConverter());
+    }
+
 
     @Test
     void shouldSendConvertedTotalAndCorrelationThroughRealSdkAndReturnHostedSession() throws Exception {
@@ -22,7 +51,7 @@ class StripeCheckoutServiceIntegrationTest extends StripeTestBase {
 
         var stripeCheckoutResponse = stripeCheckoutService.createCheckoutSession(stripeCheckoutRequest);
 
-        var receivedRequest = awaitStripeRequest();
+        var receivedRequest = stripeStub.awaitRequest();
         assertThat(receivedRequest.method()).isEqualTo("POST");
         assertThat(receivedRequest.path()).isEqualTo("/v1/checkout/sessions");
         assertThat(receivedRequest.authorization()).isEqualTo("Bearer sk_test_local_http_stub");
@@ -51,19 +80,18 @@ class StripeCheckoutServiceIntegrationTest extends StripeTestBase {
         stripeCheckoutService.createCheckoutSession(stripeCheckoutRequest);
         stripeCheckoutService.createCheckoutSession(stripeCheckoutRequest);
 
-        var firstRequest = awaitStripeRequest();
-        var repeatedRequest = awaitStripeRequest();
+        var firstRequest = stripeStub.awaitRequest();
+        var repeatedRequest = stripeStub.awaitRequest();
         assertThat(repeatedRequest.idempotencyKey()).isEqualTo(firstRequest.idempotencyKey());
         assertThat(repeatedRequest.form()).isEqualTo(firstRequest.form());
-        assertThat(receivedRequests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @Test
     void shouldPropagateProviderRejectionWithoutRetryingOrReturningCheckout() throws Exception {
-        responseStatus = 400;
-        responseBody = """
+        stripeStub.respondTo("POST", "/v1/checkout/sessions", 400, """
                 {"error":{"type":"invalid_request_error","message":"Unsupported currency.","param":"currency"}}
-                """;
+                """);
         var stripeCheckoutRequest = new StripeCheckoutRequest(UUID.randomUUID(), new BigDecimal("150.50"),
                 Currency.USD);
 
@@ -73,16 +101,9 @@ class StripeCheckoutServiceIntegrationTest extends StripeTestBase {
                     assertThat(providerFailure.getParam()).isEqualTo("currency");
                 });
 
-        assertThat(awaitStripeRequest().idempotencyKey())
+        assertThat(stripeStub.awaitRequest().idempotencyKey())
                 .isEqualTo("checkout-session:" + stripeCheckoutRequest.paymentAttemptId());
-        assertThat(receivedRequests).isEmpty();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
-    private ReceivedStripeRequest awaitStripeRequest() throws Exception {
-        var receivedRequest = receivedRequests.poll(5, TimeUnit.SECONDS);
-
-        assertThat(receivedRequest).as("Stripe SDK must send a request to the local server").isNotNull();
-
-        return receivedRequest;
-    }
 }
