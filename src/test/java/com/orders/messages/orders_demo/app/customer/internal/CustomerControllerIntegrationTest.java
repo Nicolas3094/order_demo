@@ -16,12 +16,11 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orders.messages.orders_demo.app.PostgresContainer;
-import com.orders.messages.orders_demo.app.customer.api.CreateCustomerRequest;
 import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
 
 @AutoConfigureMockMvc
@@ -31,8 +30,6 @@ class CustomerControllerIntegrationTest extends PostgresContainer {
 
     @Autowired
     private MockMvc mockMvc;
-    @Autowired
-    private ObjectMapper objectMapper;
     @Autowired
     private CustomerRepository customerRepository;
     @Autowired
@@ -51,30 +48,21 @@ class CustomerControllerIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    void shouldCreateCustomerThroughHttpAndReturn201WithPersistedData() throws Exception {
+    void shouldRejectCustomerCreationThroughHttpWithoutPersistingCustomer() throws Exception {
         String email = UUID.randomUUID() + "@example.com";
-        CreateCustomerRequest request = new CreateCustomerRequest(email, "Test Customer");
+        String createCustomerPayload = """
+                {"email":"%s","name":"Test Customer"}
+                """.formatted(email);
 
-        var result = mockMvc.perform(post(BASE_PATH)
+        mockMvc.perform(post(BASE_PATH)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isCreated())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.id").isNotEmpty())
-                .andExpect(jsonPath("$.email").value(email))
-                .andExpect(jsonPath("$.name").value("Test Customer"))
-                .andExpect(jsonPath("$.status").value("ACTIVE"))
-                .andReturn();
-        UUID customerId = UUID.fromString(objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asText());
-        customerIds.add(customerId);
+                .content(createCustomerPayload))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(header().exists(HttpHeaders.ALLOW))
+                .andExpect(jsonPath("$.status").value(405))
+                .andExpect(jsonPath("$.path").value(BASE_PATH));
 
-        transactionTemplate.executeWithoutResult(status -> {
-            CustomerEntity customer = customerRepository.findById(customerId).orElseThrow();
-            assertThat(customer.getEmail()).isEqualTo(email);
-            assertThat(customer.getName()).isEqualTo("Test Customer");
-            assertThat(customer.getStatus()).isEqualTo(CustomerStatus.ACTIVE);
-            assertThat(customer.getCreatedAt()).isNotNull();
-        });
+        assertThat(customerRepository.existsByEmail(email)).isFalse();
     }
 
     @Test
@@ -131,23 +119,6 @@ class CustomerControllerIntegrationTest extends PostgresContainer {
         transactionTemplate.executeWithoutResult(status ->
                 assertThat(customerRepository.findById(customerId).orElseThrow().getStatus())
                         .isEqualTo(CustomerStatus.ACTIVE));
-    }
-
-    @Test
-    void shouldRejectInvalidCreateRequestWith400AndErrorJsonWithoutPersistingCustomer() throws Exception {
-        long initialCount = customerRepository.count();
-        CreateCustomerRequest request = new CreateCustomerRequest(null, "Test Customer");
-
-        mockMvc.perform(post(BASE_PATH)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.status").value(400))
-                .andExpect(jsonPath("$.message").value("Customer email is required."))
-                .andExpect(jsonPath("$.path").value(BASE_PATH));
-
-        assertThat(customerRepository.count()).isEqualTo(initialCount);
     }
 
     @Test

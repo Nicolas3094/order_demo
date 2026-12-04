@@ -13,11 +13,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
-import com.orders.messages.orders_demo.app.customer.api.CreateCustomerRequest;
 import com.orders.messages.orders_demo.app.customer.api.CustomerResponse;
 import com.orders.messages.orders_demo.app.customer.internal.exceptions.CustomerBlockedException;
 import com.orders.messages.orders_demo.app.customer.internal.exceptions.CustomerNotFoundException;
@@ -46,24 +44,6 @@ class CustomerServiceIntegrationTest extends PostgresContainer {
             customerRepository.flush();
         });
         customerIds.clear();
-    }
-
-    @Test
-    void shouldCreateAndPersistCustomer() {
-        String email = UUID.randomUUID() + "@example.com";
-
-        CustomerResponse result = customerService.createCustomer(new CreateCustomerRequest(email, "Test Customer"));
-        customerIds.add(result.id());
-
-        assertThat(result.id()).isNotNull();
-        assertThat(result.email()).isEqualTo(email);
-        assertThat(result.name()).isEqualTo("Test Customer");
-        assertThat(result.status()).isEqualTo(CustomerStatus.ACTIVE);
-        CustomerEntity persisted = readCustomer(result.id());
-        assertThat(persisted.getEmail()).isEqualTo(email);
-        assertThat(persisted.getName()).isEqualTo("Test Customer");
-        assertThat(persisted.getStatus()).isEqualTo(CustomerStatus.ACTIVE);
-        assertThat(persisted.getCreatedAt()).isNotNull();
     }
 
     @Test
@@ -102,20 +82,6 @@ class CustomerServiceIntegrationTest extends PostgresContainer {
         assertThatThrownBy(() -> customerService.getCustomer(UUID.randomUUID()))
                 .isInstanceOf(CustomerNotFoundException.class)
                 .hasMessage("Customer could not be found.");
-    }
-
-    @Test
-    void shouldRejectCreatingCustomerWithDuplicateEmail() {
-        UUID customerId = persistCustomer(CustomerStatus.ACTIVE);
-        CustomerEntity original = readCustomer(customerId);
-        long initialCount = customerRepository.count();
-
-        assertThatThrownBy(() -> customerService.createCustomer(
-                new CreateCustomerRequest(original.getEmail(), "Duplicate Customer")))
-                .isInstanceOf(DataIntegrityViolationException.class);
-
-        assertThat(customerRepository.count()).isEqualTo(initialCount);
-        assertThat(readCustomer(customerId).getName()).isEqualTo(original.getName());
     }
 
     @Test
@@ -168,25 +134,6 @@ class CustomerServiceIntegrationTest extends PostgresContainer {
         assertThatThrownBy(() -> customerService.deactivateCustomer(missingId))
                 .isInstanceOf(CustomerNotFoundException.class)
                 .hasMessage("Customer could not be found.");
-    }
-
-    @Test
-    void shouldRollBackCustomerCreationWhenCallerTransactionFails() {
-        long initialCount = customerRepository.count();
-        List<UUID> createdIds = new ArrayList<>();
-        String email = UUID.randomUUID() + "@example.com";
-
-        assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
-            UUID id = customerService.createCustomer(new CreateCustomerRequest(email, "Test Customer")).id();
-            createdIds.add(id);
-            customerIds.add(id);
-            entityManager.flush();
-            throw new IllegalStateException("Caller transaction failed.");
-        })).isInstanceOf(IllegalStateException.class).hasMessage("Caller transaction failed.");
-
-        assertThat(createdIds).hasSize(1);
-        assertThat(customerRepository.findById(createdIds.get(0))).isEmpty();
-        assertThat(customerRepository.count()).isEqualTo(initialCount);
     }
 
     @ParameterizedTest

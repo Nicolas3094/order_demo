@@ -69,11 +69,6 @@ public class SecurityConfiguration {
                         "/api/v1/orders/*/payments/*/failed")
                 .hasRole("ADMIN")
 
-                .requestMatchers(
-                        HttpMethod.POST,
-                        "/api/v1/customers")
-                .hasRole("ADMIN")
-
                 .anyRequest()
                 .authenticated());
 

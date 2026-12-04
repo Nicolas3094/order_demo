@@ -1,6 +1,5 @@
 package com.orders.messages.orders_demo.app.customer.internal;
 
-import com.orders.messages.orders_demo.app.customer.api.CreateCustomerRequest;
 import com.orders.messages.orders_demo.app.customer.api.CustomerResponse;
 
 public final class CustomerMapper {
@@ -14,7 +13,4 @@ public final class CustomerMapper {
                 .build();
     }
 
-    public static CustomerEntity toEntity(CreateCustomerRequest createCustomerRequest) {
-        return new CustomerEntity(createCustomerRequest.email(), createCustomerRequest.name());
-    }
 }

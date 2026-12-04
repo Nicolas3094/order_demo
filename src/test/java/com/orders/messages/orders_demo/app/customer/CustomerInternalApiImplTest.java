@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
+import org.mockito.ArgumentCaptor;
+import static org.mockito.ArgumentMatchers.any;
 import org.mockito.Mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -17,6 +19,7 @@ import com.orders.messages.orders_demo.app.customer.api.CustomerResponse;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerMapper;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
+import com.orders.messages.orders_demo.app.customer.internal.CustomerStatus;
 import com.orders.messages.orders_demo.app.customer.internal.exceptions.CustomerNotFoundException;
 
 @ExtendWith(MockitoExtension.class)
@@ -29,6 +32,21 @@ public class CustomerInternalApiImplTest {
 
     @InjectMocks
     private CustomerInternalApiImpl customerInternalApi;
+
+    @Test
+    public void createCustomer_WhenDataIsValid_ShouldPersistActiveCustomerAndReturnId() {
+        var savedCustomer = new CustomerEntity(CUSTOMER_ID, "customer@example.com", "Test Customer", CustomerStatus.ACTIVE);
+        var customerCaptor = ArgumentCaptor.forClass(CustomerEntity.class);
+        when(customerRepository.save(any(CustomerEntity.class))).thenReturn(savedCustomer);
+
+        UUID createdCustomerId = customerInternalApi.createCustomer("Test Customer", "customer@example.com");
+
+        verify(customerRepository).save(customerCaptor.capture());
+        assertEquals(CUSTOMER_ID, createdCustomerId);
+        assertEquals("customer@example.com", customerCaptor.getValue().getEmail());
+        assertEquals("Test Customer", customerCaptor.getValue().getName());
+        assertEquals(CustomerStatus.ACTIVE, customerCaptor.getValue().getStatus());
+    }
 
     @Test
     public void getCustomer_WhenCustomerExists_ShouldReturnCustomerResponse() {

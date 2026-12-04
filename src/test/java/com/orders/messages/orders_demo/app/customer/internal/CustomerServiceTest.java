@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -18,7 +17,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import com.orders.messages.orders_demo.app.customer.api.CreateCustomerRequest;
 import com.orders.messages.orders_demo.app.customer.api.CustomerResponse;
 import com.orders.messages.orders_demo.app.customer.internal.exceptions.CustomerBlockedException;
 import com.orders.messages.orders_demo.app.customer.internal.exceptions.CustomerNotFoundException;
@@ -37,7 +35,6 @@ public class CustomerServiceTest {
 
     private static final String DEFAULT_EMAIL = "customer_email";
     private static final String DEFAULT_NAME = "customer_name";
-    private static final CreateCustomerRequest DEFAULT_REQUEST = new CreateCustomerRequest(DEFAULT_EMAIL, DEFAULT_NAME);
 
     @BeforeEach
     public void setup() {
@@ -80,22 +77,6 @@ public class CustomerServiceTest {
                 () -> customerService.getCustomer(customerId));
 
         assertEquals("Customer could not be found.", result.getMessage());
-    }
-
-    @Test
-    public void createCustomer_ShouldSaveEntity() {
-        ArgumentCaptor<CustomerEntity> customerCaptor = ArgumentCaptor.forClass(CustomerEntity.class);
-        when(customerRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-
-        CustomerResponse result = customerService.createCustomer(DEFAULT_REQUEST);
-
-        verify(customerRepository).save(customerCaptor.capture());
-        assertEquals(DEFAULT_EMAIL, customerCaptor.getValue().getEmail());
-        assertEquals(DEFAULT_NAME, customerCaptor.getValue().getName());
-        assertEquals(CustomerStatus.ACTIVE, customerCaptor.getValue().getStatus());
-        assertEquals(DEFAULT_EMAIL, result.email());
-        assertEquals(DEFAULT_NAME, result.name());
-        assertEquals(CustomerStatus.ACTIVE, result.status());
     }
 
     @Test

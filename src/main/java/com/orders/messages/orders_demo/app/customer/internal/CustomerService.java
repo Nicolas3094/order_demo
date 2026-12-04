@@ -6,7 +6,6 @@ import java.util.function.Consumer;
 
 import org.springframework.stereotype.Service;
 
-import com.orders.messages.orders_demo.app.customer.api.CreateCustomerRequest;
 import com.orders.messages.orders_demo.app.customer.api.CustomerResponse;
 import com.orders.messages.orders_demo.app.customer.internal.exceptions.CustomerNotFoundException;
 
@@ -39,16 +38,6 @@ public class CustomerService {
      */
     public CustomerResponse getCustomer(UUID id) {
         return CustomerMapper.toResponse(customerRepository.findById(id).orElseThrow(CustomerNotFoundException::new));
-    }
-
-    /**
-     * Creates a new customer.
-     *
-     * @param createCustomerRequest the customer information used for creation.
-     * @return the persisted customer.
-     */
-    public CustomerResponse createCustomer(CreateCustomerRequest createCustomerRequest) {
-        return CustomerMapper.toResponse(customerRepository.save(CustomerMapper.toEntity(createCustomerRequest)));
     }
 
     /**
