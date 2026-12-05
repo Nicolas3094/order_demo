@@ -204,8 +204,10 @@ La verificación del email es una condición adicional al rol, la propiedad del 
 | Crear un intento de pago | `403` | Solo sobre una orden propia | Solo sobre una orden propia y con email verificado |
 | Agregar/eliminar items, cambiar cantidad, cancelar orden o pago | Solo propios, sujeto al estado del recurso | Solo propios, sujeto al estado del recurso | Propios o de otro cliente, sujeto al estado del recurso |
 | Listar todos los clientes o todas las órdenes | `403` | `403` | Permitido |
-| Crear clientes, activar/bloquear clientes, modificar productos, cambiar precio de un item | `403` | `403` | Permitido |
-| Expirar/reembolsar órdenes y marcar pagos processing/succeeded/failed | `403` | `403` | Permitido; las transiciones de pago son temporales hasta integrar un proveedor |
+| Activar/bloquear clientes y modificar productos | `403` | `403` | Permitido |
+| Expirar/reembolsar órdenes | `403` | `403` | Permitido |
+
+Los clientes se crean durante el registro mediante la API interna de Customer. No existe un endpoint público para crearlos por separado ni para cambiar el precio de un artículo de una orden. El éxito y fallo del pago se procesan mediante Stripe y reconciliación, no mediante endpoints administrativos.
 
 La exigencia de email verificado se aplica actualmente a crear órdenes y crear intentos de pago, no a todas las operaciones. No existe una excepción de verificación por tener rol `ADMIN`.
 
@@ -288,6 +290,8 @@ app.auth.token-cleanup.fixed-delay=3600000
 Estos intervalos se expresan en milisegundos en los valores predeterminados. La limpieza de contadores de peticiones es independiente de la limpieza de tokens en PostgreSQL.
 
 ## Correo local con Mailpit
+
+Para levantar también PostgreSQL, la API y Stripe CLI, consulta [Entorno local](local-environment.md).
 
 Con Docker Desktop iniciado, desde la raíz del proyecto ejecuta:
 
