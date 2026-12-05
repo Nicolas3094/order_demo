@@ -149,13 +149,14 @@ public class PaymentAttemptServiceTest {
     @Test
     public void initializeCheckout_WhenStripeExceptionOccurs_ShouldThrowPaymentProviderException() throws Exception {
         var createPaymentRequest = new CreatePaymentAttemptRequest(PaymentProvider.STRIPE, "idempotency_key");
-        when(paymentCheckoutService.createCheckout(orderId, createPaymentRequest))
-                .thenThrow(new StripeException("message", "requested_id", "code", 500) {
-                });
+        var stripeException = new StripeException("message", "requested_id", "code", 500) {
+        };
+        when(paymentCheckoutService.createCheckout(orderId, createPaymentRequest)).thenThrow(stripeException);
 
         assertThatThrownBy(() -> paymentAttemptService.initializeCheckout(orderId, createPaymentRequest))
                 .isInstanceOf(PaymentProviderException.class)
-                .hasMessage("Payment checkout could not be initialized. Retry with the same idempotency key.");
+                .hasMessage("Payment checkout could not be initialized. Retry with the same idempotency key.")
+                .hasCause(stripeException);
     }
 
     private static PaymentAttemptEntity createPaymentAttemptWithStatusAndOrder(UUID orderId,

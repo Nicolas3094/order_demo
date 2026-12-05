@@ -52,7 +52,7 @@ public class PaymentAttemptService {
      *
      * <p>
      * A provider error does not prove that no remote session was created. The current
-     * implementation translates Stripe failures into {@link InvalidPaymentStateException}
+     * implementation translates Stripe failures into {@link PaymentProviderException}
      * without cancelling the local attempt or restoring stock.
      * </p>
      *
@@ -67,7 +67,8 @@ public class PaymentAttemptService {
         try {
             return paymentCheckoutService.createCheckout(orderId, paymentRequest);
         } catch (StripeException e) {
-            throw new PaymentProviderException(e.getMessage(), e);
+            throw new PaymentProviderException(
+                    "Payment checkout could not be initialized. Retry with the same idempotency key.", e);
         }
     }
 
