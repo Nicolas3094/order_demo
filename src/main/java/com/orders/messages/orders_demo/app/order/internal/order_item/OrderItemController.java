@@ -19,7 +19,6 @@ import com.orders.messages.orders_demo.app.auth.api.AuthenticatedUser;
 import com.orders.messages.orders_demo.app.auth.internal.security.CustomerAccessPolicy;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderItemRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeQuantityRequest;
-import com.orders.messages.orders_demo.app.order.api.OrderItemChangeUnitPriceRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemResponse;
 import com.orders.messages.orders_demo.app.order.internal.OrderService;
 
@@ -92,17 +91,6 @@ public class OrderItemController {
         return ResponseEntity.noContent().build();
     }
 
-    @PatchMapping("/{orderItemId}/price")
-    public ResponseEntity<OrderItemResponse> changeUnitPrice(
-            @PathVariable UUID orderId,
-            @PathVariable UUID orderItemId,
-            @Valid @RequestBody OrderItemChangeUnitPriceRequest itemChangeUnitPriceRequest) {
-        return ResponseEntity.ok(orderItemService.changeUnitPrice(
-                orderId,
-                orderItemId,
-                itemChangeUnitPriceRequest.unitPrice()));
-    }
-
     @PatchMapping("/{orderItemId}/quantity")
     public ResponseEntity<OrderItemResponse> changeQuantity(
             @PathVariable UUID orderId,
@@ -117,7 +105,7 @@ public class OrderItemController {
         return ResponseEntity.ok(orderItemService.changeQuantity(
                 orderId,
                 orderItemId,
-                orderItemChangeQuantityRequest.quanity()));
+                orderItemChangeQuantityRequest.quantity()));
     }
 
 }

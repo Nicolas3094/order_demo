@@ -233,9 +233,7 @@ public class OrderItemServiceIntegrationTest extends PostgresContainer {
         assertThatThrownBy(
                 () -> orderItemService.createOrderItem(orderId, new CreateOrderItemRequest(PRODUCT_SKU, 1L)))
                 .isInstanceOf(InvalidOrderStateException.class);
-        assertThatThrownBy(
-                () -> orderItemService.changeUnitPrice(orderId, orderItemIdFromOrder, new BigDecimal("200.00")))
-                .isInstanceOf(InvalidOrderStateException.class);
+
         assertThatThrownBy(
                 () -> orderItemService.changeQuantity(orderId, orderItemIdFromOrder, 2L))
                 .isInstanceOf(InvalidOrderStateException.class);
@@ -243,29 +241,6 @@ public class OrderItemServiceIntegrationTest extends PostgresContainer {
                 () -> orderItemService.deleteOrderItem(orderId, orderItemIdFromOrder))
                 .isInstanceOf(InvalidOrderStateException.class);
         assertOrderProductAndItemInitialState(orderId, orderItemIdFromOrder, state, productId);
-    }
-
-    @Test
-    public void shouldChangeUnitPriceAndUpdateLineAndOrderTotalsWithoutChangingStock() {
-        UUID orderId = persistOrder();
-        UUID productId = persistProduct();
-        UUID orderItemIdFromOrder = getFirstOrderItem(orderId);
-
-        transactionTemplate.executeWithoutResult(
-                (state) -> orderItemService.changeUnitPrice(orderId, orderItemIdFromOrder, new BigDecimal("200.00")));
-        transactionTemplate.executeWithoutResult(status -> {
-            OrderEntity persistedOrder = orderRepository.findById(orderId).orElseThrow();
-            ProductEntity persistedProduct = productRepository.findById(productId).orElseThrow();
-            OrderItemEntity orderItemEntity = orderItemRepository.findById(orderItemIdFromOrder).orElseThrow();
-
-            assertThat(persistedOrder.getId()).isEqualTo(orderId);
-            assertThat(persistedProduct.getId()).isEqualTo(productId);
-            assertThat(orderItemEntity.getId()).isEqualTo(orderItemIdFromOrder);
-            assertThat(orderItemEntity.getUnitPrice()).isEqualByComparingTo(new BigDecimal("200.00"));
-            assertThat(orderItemEntity.getLineTotal()).isEqualByComparingTo(new BigDecimal("200.00"));
-            assertThat(persistedOrder.getAmountTotal()).isEqualByComparingTo(new BigDecimal("200.00"));
-            assertThat(persistedProduct.getQuantity()).isEqualTo(INITIAL_PRODUCT_STOCK);
-        });
     }
 
     @Test
@@ -390,10 +365,7 @@ public class OrderItemServiceIntegrationTest extends PostgresContainer {
         assertThatThrownBy(
                 () -> orderItemService.changeQuantity(orderId, inexistentOrderItemId, 10L))
                 .isInstanceOf(OrderItemNotFoundException.class);
-        assertThatThrownBy(
-                () -> orderItemService.changeUnitPrice(
-                        orderId, inexistentOrderItemId, new BigDecimal("200.00")))
-                .isInstanceOf(OrderItemNotFoundException.class);
+
         assertThatThrownBy(
                 () -> orderItemService.deleteOrderItem(orderId, inexistentOrderItemId))
                 .isInstanceOf(OrderItemNotFoundException.class);
@@ -409,10 +381,7 @@ public class OrderItemServiceIntegrationTest extends PostgresContainer {
         assertThatThrownBy(
                 () -> orderItemService.changeQuantity(anotherOrderId, orderItemIdFromOrder, 10L))
                 .isInstanceOf(OrderItemNotFoundException.class);
-        assertThatThrownBy(
-                () -> orderItemService.changeUnitPrice(
-                        anotherOrderId, orderItemIdFromOrder, new BigDecimal("200.00")))
-                .isInstanceOf(OrderItemNotFoundException.class);
+
         assertThatThrownBy(
                 () -> orderItemService.deleteOrderItem(anotherOrderId, orderItemIdFromOrder))
                 .isInstanceOf(OrderItemNotFoundException.class);
@@ -444,21 +413,6 @@ public class OrderItemServiceIntegrationTest extends PostgresContainer {
                     throw new RuntimeException("Simulated failure after quantity change");
                 })).isInstanceOf(RuntimeException.class)
                 .hasMessage("Simulated failure after quantity change");
-        assertOrderProductAndItemInitialState(orderId, orderItemIdFromOrder, OrderStatus.PENDING_PAYMENT, productId);
-    }
-
-    @Test
-    public void shouldRollBackUnitPriceChangeAndTotalsWhenCallerTransactionFails() {
-        UUID orderId = persistOrder();
-        UUID productId = persistProduct();
-        UUID orderItemIdFromOrder = getFirstOrderItem(orderId);
-
-        assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(
-                (state) -> {
-                    orderItemService.changeUnitPrice(orderId, orderItemIdFromOrder, new BigDecimal("150.00"));
-                    throw new RuntimeException("Simulated failure after unit price change");
-                })).isInstanceOf(RuntimeException.class)
-                .hasMessage("Simulated failure after unit price change");
         assertOrderProductAndItemInitialState(orderId, orderItemIdFromOrder, OrderStatus.PENDING_PAYMENT, productId);
     }
 

@@ -446,7 +446,7 @@ class PaymentServiceIntegrationTest extends PostgresContainer {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException(e);
                 }
-                orderItemService.changeUnitPrice(orderId, itemId, new BigDecimal("200.00"));
+                orderItemService.changeQuantity(orderId, itemId, 3L);
                 entityManager.flush();
             }));
             assertThat(editReady.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();

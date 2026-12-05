@@ -363,50 +363,6 @@ public class OrderItemServiceTest {
         assertEquals(ORDER_ITEM_ERROR_MESSAGE, result.getMessage());
     }
 
-    /*
-     * 
-     * changeUnitPrice
-     * 
-     */
-
-    @Test
-    public void changeUnitPrice_WhenOrderItemFound_ShouldChangeUnitPrice() {
-        BigDecimal newUnitPrice = new BigDecimal("8.00");
-        OrderEntity order = createOrder(orderId, OrderStatus.PENDING_PAYMENT);
-        OrderItemEntity orderItem = createOrderItem(orderItemId);
-        order.addItem(orderItem);
-        when(orderItemRepository.findById(orderItemId)).thenReturn(Optional.of(orderItem));
-        when(orderItemRepository.save(any(OrderItemEntity.class))).thenAnswer(invoke -> invoke.getArgument(0));
-
-        OrderItemResponse result = orderItemService.changeUnitPrice(orderId, orderItemId, newUnitPrice);
-
-        verify(orderItemRepository).findById(orderItemId);
-        verify(orderItemRepository).save(orderItem);
-        assertEquals(orderItem.getOrder().getId(), result.orderId());
-        assertEquals(DEFAULT_SKU, result.sku());
-        assertEquals(DEFAULT_DESCRIPTION, result.description());
-        assertEquals(newUnitPrice, result.unitPrice());
-        assertEquals(DEFAULT_QUANTITY_LONG, result.quantity());
-    }
-
-    @Test
-    public void changeUnitPrice_WhenOrderHasMultipleItems_ShouldRecalculateOrderTotal() {
-        OrderEntity order = createOrder(orderId, OrderStatus.PENDING_PAYMENT);
-        OrderItemEntity item = createOrderItem(orderItemId);
-        order.addItem(item);
-        order.addItem(createOrderItem(UUID.randomUUID(), "sku-2"));
-        when(orderItemRepository.findById(orderItemId)).thenReturn(Optional.of(item));
-        when(orderItemRepository.save(item)).thenReturn(item);
-
-        OrderItemResponse result = orderItemService.changeUnitPrice(
-                orderId, orderItemId, new BigDecimal("8.00"));
-
-        assertEquals(new BigDecimal("80.00"), result.lineTotal());
-        assertEquals(new BigDecimal("200.00"), order.getAmountTotal());
-        assertEquals(new BigDecimal("120.00"), order.getItems().get(1).getLineTotal());
-        verifyNoInteractions(productInternalApi);
-    }
-
     @ParameterizedTest
     @CsvSource({ "22, 264.00, 384.00", "2, 24.00, 144.00", "10, 120.00, 240.00" })
     public void changeQuantity_WhenOrderHasMultipleItems_ShouldRecalculateOrderTotal(
@@ -423,32 +379,6 @@ public class OrderItemServiceTest {
         assertEquals(expectedLineTotal, result.lineTotal());
         assertEquals(expectedOrderTotal, order.getAmountTotal());
         assertEquals(new BigDecimal("120.00"), order.getItems().get(1).getLineTotal());
-    }
-
-    @Test
-    public void changeUnitPrice_WhenOrderItemNotFound_ShouldThrowOrderItemNotFoundException() {
-        BigDecimal newUnitPrice = new BigDecimal("8.00");
-        OrderItemNotFoundException result = assertThrows(OrderItemNotFoundException.class,
-                () -> orderItemService.changeUnitPrice(orderId, orderItemId, newUnitPrice));
-
-        verify(orderItemRepository, never()).save(any(OrderItemEntity.class));
-        assertEquals(ORDER_ITEM_ERROR_MESSAGE, result.getMessage());
-    }
-
-    @Test
-    public void changeUnitPrice_WhenOrderIdNotEqual_ShouldThrowOrderItemNotFoundException() {
-        BigDecimal newUnitPrice = new BigDecimal("8.00");
-        UUID differentOrderId = UUID.randomUUID();
-        OrderEntity order = createOrder(differentOrderId, OrderStatus.PENDING_PAYMENT);
-        OrderItemEntity orderItem = createOrderItem(orderItemId);
-        order.addItem(orderItem);
-        when(orderItemRepository.findById(orderItemId)).thenReturn(Optional.of(orderItem));
-
-        OrderItemNotFoundException result = assertThrows(OrderItemNotFoundException.class,
-                () -> orderItemService.changeUnitPrice(orderId, orderItemId, newUnitPrice));
-
-        verify(orderItemRepository, never()).save(any(OrderItemEntity.class));
-        assertEquals(ORDER_ITEM_ERROR_MESSAGE, result.getMessage());
     }
 
     /*

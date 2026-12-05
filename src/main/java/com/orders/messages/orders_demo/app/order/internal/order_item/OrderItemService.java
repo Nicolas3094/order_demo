@@ -1,6 +1,5 @@
 package com.orders.messages.orders_demo.app.order.internal.order_item;
 
-import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -111,19 +110,6 @@ public class OrderItemService {
                 .filter(item -> item.getSku().equals(request.sku()))
                 .findAny()
                 .orElseThrow());
-    }
-
-    /**
-     * Changes the unit price of an existing order item.
-     *
-     * @param orderId     the order identifier.
-     * @param orderItemId the order item identifier.
-     * @param unitPrice   the new unit price.
-     * @return the updated order item.
-     */
-    @Transactional
-    public OrderItemResponse changeUnitPrice(UUID orderId, UUID orderItemId, BigDecimal unitPrice) {
-        return updateOrderItemState(orderId, orderItemId, orderItem -> orderItem.changeUnitPrice(unitPrice));
     }
 
     /**

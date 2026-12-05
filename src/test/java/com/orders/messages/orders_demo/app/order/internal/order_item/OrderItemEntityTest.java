@@ -31,32 +31,6 @@ public class OrderItemEntityTest {
     }
 
     @Test
-    public void changeUnitPrice_WhenOrderIsPending_ShouldUpdateLineTotal() {
-        BigDecimal expectedResult = new BigDecimal("2130.00");
-        OrderEntity order = createOrderWithStatus(OrderStatus.PENDING_PAYMENT);
-        OrderItemEntity orderItem = createOrderItemWithOrderStatus();
-        order.addItem(orderItem);
-
-        orderItem.changeUnitPrice(new BigDecimal("213.00"));
-
-        assertEquals(expectedResult, orderItem.getLineTotal());
-        assertEquals(new BigDecimal("213.00"), orderItem.getUnitPrice());
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = OrderStatus.class, mode = Mode.EXCLUDE, names = { "PENDING_PAYMENT" })
-    public void changeUnitPrice_WhenOrderIsNotPending_ShouldThrowInvalidOrderItemExcepion(OrderStatus orderStatus) {
-        OrderEntity order = createOrderWithStatus(orderStatus);
-        OrderItemEntity orderItem = createOrderItemWithOrderStatus();
-        order.addItem(orderItem);
-
-        InvalidOrderStateException result = assertThrows(InvalidOrderStateException.class,
-                () -> orderItem.changeUnitPrice(new BigDecimal("213.00")));
-
-        assertEquals("Only pending orders can be modified.", result.getMessage());
-    }
-
-    @Test
     public void changeQuantity_WhenOrderIsPending_ShouldUpdateLineTotal() {
         BigDecimal expectedResult = new BigDecimal("12300.00");
         OrderEntity order = createOrderWithStatus(OrderStatus.PENDING_PAYMENT);
@@ -80,16 +54,6 @@ public class OrderItemEntityTest {
                 () -> orderItem.changeQuantity(10L));
 
         assertEquals("Only pending orders can be modified.", result.getMessage());
-    }
-
-    @Test
-    public void changeUnitPrice_WhenOrderIsNotAttached_ShouldThrowIllegalStateException() {
-        OrderItemEntity orderItem = createOrderItemWithOrderStatus();
-
-        IllegalStateException result = assertThrows(IllegalStateException.class,
-                () -> orderItem.changeUnitPrice(new BigDecimal("10.00")));
-
-        assertEquals("OrderItem is not attached to an Order.", result.getMessage());
     }
 
     @Test

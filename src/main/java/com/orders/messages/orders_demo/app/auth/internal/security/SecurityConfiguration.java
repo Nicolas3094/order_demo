@@ -60,11 +60,6 @@ public class SecurityConfiguration {
 
                 .requestMatchers(
                         HttpMethod.PATCH,
-                        "/api/v1/orders/*/items/*/price")
-                .hasRole("ADMIN")
-
-                .requestMatchers(
-                        HttpMethod.PATCH,
                         "/api/v1/orders/*/payments/*/succeeded",
                         "/api/v1/orders/*/payments/*/failed")
                 .hasRole("ADMIN")

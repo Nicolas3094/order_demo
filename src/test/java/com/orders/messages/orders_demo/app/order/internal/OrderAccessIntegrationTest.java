@@ -36,7 +36,6 @@ import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderItemRequest;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeQuantityRequest;
-import com.orders.messages.orders_demo.app.order.api.OrderItemChangeUnitPriceRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderResponse;
 import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
@@ -405,35 +404,6 @@ class OrderAccessIntegrationTest extends PostgresContainer {
                 .content(objectMapper.writeValueAsString(new OrderItemChangeQuantityRequest(3L))))
                 .andExpect(status().isOk());
         assertPersistedItemQuantity(3L);
-    }
-
-    @Test
-    void shouldRejectOwnerChangingUnitPriceWithoutChangingItemOrTotal() throws Exception {
-        var changeUnitPriceRequest = new OrderItemChangeUnitPriceRequest(new BigDecimal("5.00"));
-
-        mockMvc.perform(patch("/api/v1/orders/{orderId}/items/{itemId}/price", orderId, orderItemId)
-                .header(HttpHeaders.AUTHORIZATION, ownerAuthorization)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(changeUnitPriceRequest)))
-                .andExpect(status().isForbidden());
-        assertOrderAndStockUnchanged();
-    }
-
-    @Test
-    void shouldAllowAdministratorChangingUnitPrice() throws Exception {
-        var changeUnitPriceRequest = new OrderItemChangeUnitPriceRequest(new BigDecimal("5.00"));
-
-        mockMvc.perform(patch("/api/v1/orders/{orderId}/items/{itemId}/price", orderId, orderItemId)
-                .header(HttpHeaders.AUTHORIZATION, adminAuthorization)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(changeUnitPriceRequest)))
-                .andExpect(status().isOk());
-
-        transactionTemplate.executeWithoutResult(transactionStatus -> {
-            var persistedOrder = orderRepository.findById(orderId).orElseThrow();
-            assertThat(persistedOrder.getItems().getFirst().getUnitPrice()).isEqualByComparingTo("5.00");
-            assertThat(persistedOrder.getAmountTotal()).isEqualByComparingTo("10.00");
-        });
     }
 
     @Test

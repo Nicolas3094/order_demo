@@ -93,14 +93,6 @@ public class OrderItemEntity {
         return quantity;
     }
 
-    public void changeUnitPrice(BigDecimal unitPrice) {
-        validateOrderCanModifyItems();
-
-        this.unitPrice = Objects.requireNonNull(unitPrice);
-
-        updateLineTotal();
-    }
-
     public void changeQuantity(Long quantity) {
         validateOrderCanModifyItems();
 

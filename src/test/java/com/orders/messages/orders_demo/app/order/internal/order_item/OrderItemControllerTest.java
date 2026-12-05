@@ -35,7 +35,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderItemRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemChangeQuantityRequest;
-import com.orders.messages.orders_demo.app.order.api.OrderItemChangeUnitPriceRequest;
 import com.orders.messages.orders_demo.app.order.api.OrderItemResponse;
 import com.orders.messages.orders_demo.app.order.api.OrderResponse;
 import com.orders.messages.orders_demo.app.order.internal.OrderService;
@@ -269,84 +268,6 @@ public class OrderItemControllerTest {
                 .andExpect(jsonPath("$.path")
                         .value("/api/v1/orders/" + orderId + "/items/" + orderItemId));
         verify(orderItemService).deleteOrderItem(orderId, orderItemId);
-    }
-
-    @Test
-    public void changeOrderItemUnitPrice_ShouldReturn200() throws Exception {
-        BigDecimal newUnitPrice = new BigDecimal("8.00");
-        OrderItemChangeUnitPriceRequest request = new OrderItemChangeUnitPriceRequest(newUnitPrice);
-        OrderItemResponse orderItem = createOrderItem(orderItemId).toBuilder()
-                .unitPrice(newUnitPrice)
-                .build();
-        when(orderItemService.changeUnitPrice(orderId, orderItemId, newUnitPrice)).thenReturn(orderItem);
-
-        mvc.perform(patch("/api/v1/orders/{orderId}/items/{orderItemId}/price",
-                orderId, orderItemId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isOk())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.sku").value(DEFAULT_SKU))
-                .andExpect(jsonPath("$.description").value(DEFAULT_DESCRIPTION))
-                .andExpect(jsonPath("$.unitPrice").value(8.00))
-                .andExpect(jsonPath("$.quantity").value(DEFAULT_QUANTITY));
-        verify(orderItemService).changeUnitPrice(orderId, orderItemId, newUnitPrice);
-    }
-
-    @Test
-    public void changeOrderItemUnitPrice_WhenOrderItemNotFound_ShouldReturn404() throws Exception {
-        BigDecimal newUnitPrice = new BigDecimal("8.00");
-        OrderItemChangeUnitPriceRequest request = new OrderItemChangeUnitPriceRequest(newUnitPrice);
-        when(orderItemService.changeUnitPrice(orderId, orderItemId, newUnitPrice))
-                .thenThrow(new OrderItemNotFoundException());
-
-        mvc.perform(patch("/api/v1/orders/{orderId}/items/{orderItemId}/price", orderId, orderItemId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isNotFound())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.status").value(404))
-                .andExpect(jsonPath("$.error").value("Not Found"))
-                .andExpect(jsonPath("$.message").value("Order item not found."))
-                .andExpect(jsonPath("$.path")
-                        .value("/api/v1/orders/" + orderId + "/items/" + orderItemId
-                                + "/price"));
-        verify(orderItemService).changeUnitPrice(orderId, orderItemId, newUnitPrice);
-    }
-
-    @Test
-    public void changeOrderItemUnitPrice_WhenOrderCannotModifyItems_ShouldReturn409() throws Exception {
-        BigDecimal newUnitPrice = new BigDecimal("8.00");
-        OrderItemChangeUnitPriceRequest request = new OrderItemChangeUnitPriceRequest(newUnitPrice);
-        when(orderItemService.changeUnitPrice(orderId, orderItemId, newUnitPrice))
-                .thenThrow(new InvalidOrderItemStateException(
-                        "Only pending orders can modify items."));
-
-        mvc.perform(patch("/api/v1/orders/{orderId}/items/{orderItemId}/price", orderId, orderItemId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isConflict())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.status").value(409))
-                .andExpect(jsonPath("$.error").value("Conflict"))
-                .andExpect(jsonPath("$.message").value("Only pending orders can modify items."))
-                .andExpect(jsonPath("$.path").value(
-                        "/api/v1/orders/" + orderId + "/items/" + orderItemId + "/price"));
-        verify(orderItemService).changeUnitPrice(orderId, orderItemId, newUnitPrice);
-    }
-
-    @Test
-    public void changeOrderItemUnitPrice_WhenUnitPriceIsNegative_ShouldReturn400() throws Exception {
-        OrderItemChangeUnitPriceRequest request = new OrderItemChangeUnitPriceRequest(new BigDecimal("-8.00"));
-
-        mvc.perform(patch("/api/v1/orders/{orderId}/items/{orderItemId}/price", orderId, orderItemId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.status").value(400))
-                .andExpect(jsonPath("$.error").value("Bad Request"));
-        verify(orderItemService, never()).changeUnitPrice(any(), any(), any());
     }
 
     @Test

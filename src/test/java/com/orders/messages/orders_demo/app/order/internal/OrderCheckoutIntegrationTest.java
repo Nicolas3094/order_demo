@@ -334,10 +334,7 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
                 patch("/api/v1/orders/{orderId}/items/{itemId}/quantity", orderId, item.id())
                         .header(HttpHeaders.AUTHORIZATION, ownerAuthorization)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"quanity\":3}"),
-                patch("/api/v1/orders/{orderId}/items/{itemId}/price", orderId, item.id())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"unitPrice\":200.00}"),
+                        .content("{\"quantity\":3}"),
                 delete("/api/v1/orders/{orderId}/items/{itemId}", orderId, item.id())
                         .header(HttpHeaders.AUTHORIZATION, ownerAuthorization));
 

@@ -26,8 +26,6 @@ import com.orders.messages.orders_demo.app.PostgresContainer;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
 import com.orders.messages.orders_demo.app.order.api.CreateOrderItemRequest;
-import com.orders.messages.orders_demo.app.order.api.OrderItemChangeQuantityRequest;
-import com.orders.messages.orders_demo.app.order.api.OrderItemChangeUnitPriceRequest;
 import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
@@ -74,6 +72,28 @@ class OrderItemControllerIntegrationTest extends PostgresContainer {
             customerRepository.flush();
             productIds.forEach(productRepository::deleteById);
             productRepository.flush();
+        });
+    }
+
+    @Test
+    void shouldRejectRemovedPriceEndpointWithoutChangingItemOrderTotalOrStock() throws Exception {
+        UUID orderId = persistOrderWithOneItem(2L);
+        UUID orderItemId = getFirstOrderItem(orderId);
+
+        mockMvc.perform(patch("/api/v1/orders/{orderId}/items/{orderItemId}/price", orderId, orderItemId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"unitPrice\":1.00}"))
+                .andExpect(status().isNotFound());
+
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            var persistedItem = orderItemRepository.findById(orderItemId).orElseThrow();
+            var persistedOrder = orderRepository.findById(orderId).orElseThrow();
+            var persistedProduct = productRepository.findBySku(PRODUCT_SKU).orElseThrow();
+
+            assertThat(persistedItem.getUnitPrice()).isEqualByComparingTo("123.00");
+            assertThat(persistedItem.getLineTotal()).isEqualByComparingTo("246.00");
+            assertThat(persistedOrder.getAmountTotal()).isEqualByComparingTo("246.00");
+            assertThat(persistedProduct.getQuantity()).isEqualTo(INITIAL_STOCK);
         });
     }
 
@@ -188,46 +208,15 @@ class OrderItemControllerIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    void shouldChangePriceThroughHttpAndReturn200WithPersistedTotals() throws Exception {
-        Long initialOrderItemQuantity = 1L;
-        BigDecimal newPrice = new BigDecimal("36.00");
-        UUID orderId = persistOrderWithOneItem(initialOrderItemQuantity);
-        UUID orderItemId = getFirstOrderItem(orderId);
-        OrderItemChangeUnitPriceRequest request = new OrderItemChangeUnitPriceRequest(newPrice);
-
-        mockMvc.perform(patch("/api/v1/orders/{orderId}/items/{orderItemId}/price", orderId, orderItemId)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isOk())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.sku").value(PRODUCT_SKU))
-                .andExpect(jsonPath("$.unitPrice").value(36))
-                .andExpect(jsonPath("$.quantity").value(1));
-
-        transactionTemplate.executeWithoutResult((context) -> {
-            OrderItemEntity persisted = orderItemRepository.findById(orderItemId).orElseThrow();
-
-            assertThat(orderRepository.findById(orderId).orElseThrow().getAmountTotal())
-                    .isEqualByComparingTo(newPrice);
-            assertThat(productRepository.findBySku(PRODUCT_SKU).orElseThrow().getQuantity())
-                    .isEqualTo(INITIAL_STOCK);
-            assertThat(persisted.getLineTotal()).isEqualTo(newPrice);
-            assertThat(persisted.getQuantity()).isEqualTo(1L);
-            assertThat(persisted.getUnitPrice()).isEqualTo(newPrice);
-        });
-    }
-
-    @Test
     void shouldChangeQuantityThroughHttpAndReturn200WithPersistedStockAndTotals() throws Exception {
         Long initialOrderItemQuantity = 1L;
         Long newQuantity = 3L;
         UUID orderId = persistOrderWithOneItem(initialOrderItemQuantity);
         UUID orderItemId = getFirstOrderItem(orderId);
-        OrderItemChangeQuantityRequest request = new OrderItemChangeQuantityRequest(newQuantity);
 
         mockMvc.perform(patch("/api/v1/orders/{orderId}/items/{orderItemId}/quantity", orderId, orderItemId)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(objectMapper.writeValueAsString(request)))
+                .content("{\"quantity\":" + newQuantity + "}"))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.sku").value(PRODUCT_SKU))
