@@ -293,22 +293,6 @@ public class OrderServiceIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    public void shouldRefundOrderWithoutChangingProductStock() {
-        UUID orderId = persistOrder(OrderStatus.PAID);
-        UUID productId = persistProduct();
-        transactionTemplate.executeWithoutResult(status -> orderService.refundOrder(orderId));
-
-        transactionTemplate.executeWithoutResult(status -> {
-            OrderEntity persistedOrder = orderRepository.findById(orderId).orElseThrow();
-            ProductEntity persistedProduct = productRepository.findById(productId).orElseThrow();
-
-            assertThat(persistedOrder.getId()).isEqualTo(orderId);
-            assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.REFUNDED);
-            assertThat(persistedProduct.getQuantity()).isEqualTo(INITIAL_PRODUCT_STOCK);
-        });
-    }
-
-    @Test
     public void shouldPersistOrderStatusAsPaymentInProgress() {
         UUID orderId = persistOrder();
         UUID productId = persistProduct();
@@ -355,16 +339,6 @@ public class OrderServiceIntegrationTest extends PostgresContainer {
     }
 
     @ParameterizedTest
-    @EnumSource(value = OrderStatus.class, names = "PAID", mode = EnumSource.Mode.EXCLUDE)
-    public void shouldRejectRefundingOrderInInvalidState(OrderStatus orderStatus) {
-        UUID orderId = persistOrder(orderStatus);
-        UUID productId = persistProduct();
-
-        assertThatThrownBy(() -> orderService.refundOrder(orderId)).isInstanceOf(InvalidOrderStateException.class);
-        assertOrderAndProductState(orderId, orderStatus, productId);
-    }
-
-    @ParameterizedTest
     @MethodSource("stateChanges")
     public void shouldRejectStateChangesForMissingOrder(Consumer<UUID> operation) {
         UUID missingOrderId = UUID.randomUUID();
@@ -392,23 +366,12 @@ public class OrderServiceIntegrationTest extends PostgresContainer {
         assertOrderAndProductState(orderId, OrderStatus.EXPIRED, productId);
     }
 
-    @Test
-    void shouldCompleteRefundWithoutLookingUpMissingProducts() {
-        UUID orderId = persistOrderWithUnknownSKU(OrderStatus.PAID);
-        UUID productId = persistProduct();
-
-        orderService.refundOrder(orderId);
-
-        assertOrderAndProductState(orderId, OrderStatus.REFUNDED, productId);
-    }
-
     // Cada Consumer recibe el UUID inexistente y ejecuta una transición en el
     // servicio real.
     private Stream<Consumer<UUID>> stateChanges() {
         return Stream.of(
                 orderService::cancelOrder,
-                orderService::expireOrder,
-                orderService::refundOrder);
+                orderService::expireOrder);
     }
 
     private void assertOrderAndProductState(UUID orderId, OrderStatus expectedOrderStatus, UUID productId) {
@@ -478,38 +441,6 @@ public class OrderServiceIntegrationTest extends PostgresContainer {
                             .addItem(OrderItemEntity.builder()
                                     .sku(PRODUCT_SKU)
                                     .description("order item 1")
-                                    .unitPrice(new BigDecimal("123.50"))
-                                    .quantity(1L)
-                                    .build())
-                            .build())
-                    .getId();
-
-            orderIds.add(savedID);
-
-            return savedID;
-        });
-    }
-
-    private UUID persistOrderWithUnknownSKU(OrderStatus state) {
-        return transactionTemplate.execute(status -> {
-            UUID customerId = customerRepository
-                    .saveAndFlush(new CustomerEntity(UUID.randomUUID() + "@example.com", "name")).getId();
-
-            customerIds.add(customerId);
-
-            var savedID = orderRepository.saveAndFlush(
-                    OrderEntity.builder()
-                            .status(state)
-                            .customerId(customerId)
-                            .addItem(OrderItemEntity.builder()
-                                    .sku(PRODUCT_SKU)
-                                    .description("order item 1")
-                                    .unitPrice(new BigDecimal("123.50"))
-                                    .quantity(1L)
-                                    .build())
-                            .addItem(OrderItemEntity.builder()
-                                    .sku("UNKNOWN-SKU")
-                                    .description("order item 2")
                                     .unitPrice(new BigDecimal("123.50"))
                                     .quantity(1L)
                                     .build())

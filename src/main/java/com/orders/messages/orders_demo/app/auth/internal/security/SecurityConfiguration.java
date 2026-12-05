@@ -54,14 +54,16 @@ public class SecurityConfiguration {
 
                 .requestMatchers(
                         HttpMethod.PATCH,
-                        "/api/v1/orders/*/expire",
-                        "/api/v1/orders/*/refund")
+                        "/api/v1/orders/*/expire")
                 .hasRole("ADMIN")
 
                 .requestMatchers(
                         HttpMethod.PATCH,
                         "/api/v1/orders/*/payments/*/succeeded",
                         "/api/v1/orders/*/payments/*/failed")
+                .hasRole("ADMIN")
+
+                .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/payments/*/refunds")
                 .hasRole("ADMIN")
 
                 .anyRequest()

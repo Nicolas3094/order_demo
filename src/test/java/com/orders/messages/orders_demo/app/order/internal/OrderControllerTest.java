@@ -266,49 +266,6 @@ public class OrderControllerTest {
     }
 
     @Test
-    public void refundOrder_WhenOrderIsValid_ShouldReturn200() throws Exception {
-        OrderResponse order = createOrderWithStatus(customerId, OrderStatus.REFUNDED);
-        when(orderService.refundOrder(orderId)).thenReturn(order);
-
-        mvc.perform(patch("/api/v1/orders/{id}/refund", orderId))
-                .andExpect(status().isOk())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.customerId").value(customerId.toString()))
-                .andExpect(jsonPath("$.currency").value("MXN"))
-                .andExpect(jsonPath("$.amountTotal").value(123.00))
-                .andExpect(jsonPath("$.status").value("REFUNDED"));
-        verify(orderService).refundOrder(orderId);
-    }
-
-    @Test
-    public void refundOrder_WithOrderNotFound_ShouldReturn404() throws Exception {
-        when(orderService.refundOrder(orderId)).thenThrow(new OrderNotFoundException());
-
-        mvc.perform(patch("/api/v1/orders/{id}/refund", orderId))
-                .andExpect(status().isNotFound())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.status").value(404))
-                .andExpect(jsonPath("$.error").value("Not Found"))
-                .andExpect(jsonPath("$.message").value("Order could not be found."))
-                .andExpect(jsonPath("$.path").value("/api/v1/orders/" + orderId + "/refund"));
-    }
-
-    @ParameterizedTest
-    @MethodSource("conflictExceptionsOnRefundOrder")
-    public void refundOrder_WithOrderStateException_ShouldReturn409(Exception exception, String message)
-            throws Exception {
-        when(orderService.refundOrder(orderId)).thenThrow(exception);
-
-        mvc.perform(patch("/api/v1/orders/{id}/refund", orderId))
-                .andExpect(status().isConflict())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.status").value(409))
-                .andExpect(jsonPath("$.error").value("Conflict"))
-                .andExpect(jsonPath("$.message").value(message))
-                .andExpect(jsonPath("$.path").value("/api/v1/orders/" + orderId + "/refund"));
-    }
-
-    @Test
     public void expireOrder_WhenOrderIsValid_ShouldReturn200() throws Exception {
         OrderResponse order = createOrderWithStatus(customerId, OrderStatus.EXPIRED);
         when(orderService.expireOrder(orderId)).thenReturn(order);
@@ -384,11 +341,4 @@ public class OrderControllerTest {
                 Arguments.of(new OrderAlreadyPaidException(), "Paid orders cannot be modified."));
     }
 
-    private static Stream<Arguments> conflictExceptionsOnRefundOrder() {
-        return Stream.of(
-                Arguments.of(new OrderAlreadyCancelledException(), "Order is already cancelled."),
-                Arguments.of(new InvalidOrderStateException("Only paid orders can be refunded."),
-                        "Only paid orders can be refunded."),
-                Arguments.of(new OrderAlreadyExpiredException(), "Expired orders cannot be modified."));
-    }
 }

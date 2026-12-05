@@ -175,21 +175,6 @@ class OrderStateConcurrencyIntegrationTest extends PostgresContainer {
         assertPersistedOrder(orderId, OrderStatus.PAID, initialVersion + 1);
     }
 
-    @Test
-    void shouldRejectSecondConcurrentRefundOfSameOrder() throws Exception {
-        UUID productId = persistProduct();
-        UUID orderId = persistOrder(productId, OrderStatus.PAID);
-        Long initialVersion = orderRepository.findById(orderId).orElseThrow().getVersion();
-
-        Throwable repeatedRefundFailure = runWithStaleOrderSnapshot(orderId,
-                () -> orderService.refundOrder(orderId),
-                () -> orderService.refundOrder(orderId));
-
-        assertOptimisticLockFailure(repeatedRefundFailure);
-        assertPersistedOrder(orderId, OrderStatus.REFUNDED, initialVersion + 1);
-        assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(5L);
-    }
-
     private Throwable runWithStaleOrderSnapshot(UUID orderId, Runnable staleOrderChange, Runnable committedOrderChange)
             throws Exception {
         var orderSnapshotRead = new CountDownLatch(1);

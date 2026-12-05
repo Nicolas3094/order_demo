@@ -273,31 +273,6 @@ class OrderControllerIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    void shouldRefundPaidOrderThroughHttpAndReturn200WithPersistedStatusAndUnchangedStock() throws Exception {
-        Long itemsQuantity = 2L;
-        UUID productId = persistProduct(INITIAL_STOCK);
-        UUID customerId = persistCustomer();
-        UUID orderId = persistOrder(customerId, OrderStatus.PAID);
-        persistOrderItem(orderId, PRODUCT_SKU, itemsQuantity);
-
-        OrderResponse response = objectMapper.readValue(mockMvc.perform(patch("/api/v1/orders/{id}/refund", orderId))
-                .andExpect(status().isOk())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.status").value("REFUNDED"))
-                .andReturn()
-                .getResponse()
-                .getContentAsString(), OrderResponse.class);
-
-        transactionTemplate.executeWithoutResult((action) -> {
-            OrderEntity orderEntity = orderRepository.findById(response.id()).orElseThrow();
-            ProductEntity productEntity = productRepository.findById(productId).orElseThrow();
-
-            assertThat(orderEntity.getStatus()).isEqualTo(OrderStatus.REFUNDED);
-            assertThat(productEntity.getQuantity()).isEqualTo(INITIAL_STOCK);
-        });
-    }
-
-    @Test
     void shouldRejectInvalidCreateRequestWith400AndErrorJsonWithoutPersistingOrder() throws Exception {
         CreateOrderRequest request = CreateOrderRequest.builder()
                 .customerId(null)

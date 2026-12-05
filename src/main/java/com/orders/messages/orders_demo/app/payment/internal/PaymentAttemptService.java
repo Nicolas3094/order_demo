@@ -99,6 +99,19 @@ public class PaymentAttemptService {
     }
 
     /**
+     * Placeholder for requesting a refund of a payment belonging to the given order.
+     * No provider request or local state change is performed yet.
+     *
+     * @param orderId   order associated with the payment
+     * @param paymentId payment to refund
+     * @return null until the refund flow is implemented
+     */
+    public PaymentAttemptResponse requestRefund(UUID orderId, UUID paymentId) {
+        // TODO: Implement refund validation, provider coordination and result tracking.
+        return null;
+    }
+
+    /**
      * Loads an attempt and checks its order association.
      * Uses the same exception for a missing attempt and an attempt owned by another order.
      *

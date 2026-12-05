@@ -205,7 +205,9 @@ La verificación del email es una condición adicional al rol, la propiedad del 
 | Agregar/eliminar items, cambiar cantidad, cancelar orden o pago | Solo propios, sujeto al estado del recurso | Solo propios, sujeto al estado del recurso | Propios o de otro cliente, sujeto al estado del recurso |
 | Listar todos los clientes o todas las órdenes | `403` | `403` | Permitido |
 | Activar/bloquear clientes y modificar productos | `403` | `403` | Permitido |
-| Expirar/reembolsar órdenes | `403` | `403` | Permitido |
+| Expirar órdenes | `403` | `403` | Permitido |
+
+El antiguo endpoint de reembolso en Order fue eliminado. La nueva entrada es `POST /api/v1/orders/{orderId}/payments/{paymentId}/refunds`, exclusiva de `ADMIN`. Por ahora devuelve `501 Not Implemented`, sin cuerpo ni cambios de estado: el flujo de devolución al proveedor todavía está pendiente.
 
 Los clientes se crean durante el registro mediante la API interna de Customer. No existe un endpoint público para crearlos por separado ni para cambiar el precio de un artículo de una orden. El éxito y fallo del pago se procesan mediante Stripe y reconciliación, no mediante endpoints administrativos.
 

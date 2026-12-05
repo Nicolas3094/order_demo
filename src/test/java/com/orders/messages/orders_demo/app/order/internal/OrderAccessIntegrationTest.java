@@ -470,31 +470,6 @@ class OrderAccessIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    void shouldRejectCustomerRefundingOwnPaidOrderWithoutChangingIt() throws Exception {
-        markOrderAsPaid();
-
-        mockMvc.perform(patch("/api/v1/orders/{orderId}/refund", orderId)
-                .header(HttpHeaders.AUTHORIZATION, ownerAuthorization))
-                .andExpect(status().isForbidden());
-        transactionTemplate.executeWithoutResult(transactionStatus -> {
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAID);
-            assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(10L);
-        });
-    }
-
-    @Test
-    void shouldAllowAdministratorRefundingPaidOrder() throws Exception {
-        markOrderAsPaid();
-
-        mockMvc.perform(patch("/api/v1/orders/{orderId}/refund", orderId)
-                .header(HttpHeaders.AUTHORIZATION, adminAuthorization))
-                .andExpect(status().isOk());
-        transactionTemplate.executeWithoutResult(transactionStatus -> {
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.REFUNDED);
-        });
-    }
-
-    @Test
     void shouldAllowAdministratorCreatingOrderForAnotherCustomer() throws Exception {
         var createOrderRequest = CreateOrderRequest.builder()
                 .customerId(otherAccount.getCustomerId()).currency(Currency.MXN).build();
@@ -530,14 +505,6 @@ class OrderAccessIntegrationTest extends PostgresContainer {
         var createdOrder = objectMapper.readValue(
                 creationResult.getResponse().getContentAsString(), OrderResponse.class);
         orderIds.add(createdOrder.id());
-    }
-
-    private void markOrderAsPaid() {
-        transactionTemplate.executeWithoutResult(transactionStatus -> {
-            var persistedOrder = orderRepository.findById(orderId).orElseThrow();
-            persistedOrder.paymentInProgress();
-            persistedOrder.markAsPaid();
-        });
     }
 
     private UserAccountEntity persistAccount(UserRole userRole) {

@@ -95,4 +95,13 @@ public class PaymentAttemptController {
         return ResponseEntity.ok(paymentCancellationService.cancelPayment(orderId, paymentId));
     }
 
+    /** Exposes the future admin refund operation without reporting an unimplemented refund as successful. */
+    @PostMapping("/{paymentId}/refunds")
+    public ResponseEntity<PaymentAttemptResponse> requestRefund(
+            @PathVariable UUID orderId,
+            @PathVariable UUID paymentId) {
+        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED)
+                .body(paymentAttemptService.requestRefund(orderId, paymentId));
+    }
+
 }

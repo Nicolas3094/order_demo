@@ -128,19 +128,6 @@ public class OrderService {
     }
 
     /**
-     * Refunds an order and restores the stock of all associated products.
-     *
-     * @param id the order identifier.
-     * @return the updated order.
-     * @throws OrderNotFoundException   if the order does not exist.
-     * @throws ProductNotFoundException if any associated product cannot be found.
-     */
-    @Transactional
-    public OrderResponse refundOrder(UUID id) {
-        return validateOrderAnAct(id, OrderEntity::refund);
-    }
-
-    /**
      * Sets the status as "payment in progress".
      *
      * @param id the order identifier.

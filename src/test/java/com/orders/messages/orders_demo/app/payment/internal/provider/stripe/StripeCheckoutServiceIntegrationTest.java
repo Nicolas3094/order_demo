@@ -43,7 +43,6 @@ class StripeCheckoutServiceIntegrationTest {
                 new StripeAmountConverter());
     }
 
-
     @Test
     void shouldSendConvertedTotalAndCorrelationThroughRealSdkAndReturnHostedSession() throws Exception {
         var stripeCheckoutRequest = new StripeCheckoutRequest(UUID.randomUUID(), new BigDecimal("247.35"),

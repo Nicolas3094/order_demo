@@ -75,9 +75,4 @@ public class OrderController {
         return ResponseEntity.ok(orderService.expireOrder(id));
     }
 
-    @PatchMapping("/{id}/refund")
-    public ResponseEntity<OrderResponse> refundOrder(@PathVariable UUID id) {
-        return ResponseEntity.ok(orderService.refundOrder(id));
-    }
-
 }

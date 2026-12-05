@@ -284,59 +284,6 @@ public class OrderServiceTest {
     }
     /*
      * 
-     * refundOrder
-     * 
-     */
-
-    @Test
-    public void refundOrder_WhenOrderExists_ShouldRefundOrder() {
-        fakeOrder = buildOrder(OrderStatus.PAID);
-        when(orderRepository.findById(orderId)).thenReturn(Optional.of(fakeOrder));
-        when(orderRepository.save(fakeOrder)).thenAnswer(invocation -> invocation.getArgument(0));
-
-        OrderResponse result = orderService.refundOrder(orderId);
-
-        assertEquals(OrderStatus.REFUNDED, result.status());
-        verify(orderRepository).save(fakeOrder);
-    }
-
-    @Test
-    void refundOrder_WhenOrderHasItems_ShouldPreserveItemsWithoutCallingProducts() {
-        fakeOrder = buildOrder(OrderStatus.PAID);
-        fakeOrder.addItem(createOrderItem("SKU1", 2L));
-        when(orderRepository.findById(orderId)).thenReturn(Optional.of(fakeOrder));
-        when(orderRepository.save(fakeOrder)).thenReturn(fakeOrder);
-
-        var result = orderService.refundOrder(orderId);
-
-        assertEquals(OrderStatus.REFUNDED, result.status());
-        assertThat(fakeOrder.getItems()).hasSize(1);
-        verifyNoInteractions(productInternalApi);
-    }
-
-    @Test
-    void refundOrder_WhenOrderHasItems_ShouldPreserveItemsWithoutCallingProductsAgain() {
-        fakeOrder = buildOrder(OrderStatus.PAID);
-        fakeOrder.addItem(createOrderItem("SKU1", 2L));
-        when(orderRepository.findById(orderId)).thenReturn(Optional.of(fakeOrder));
-        when(orderRepository.save(fakeOrder)).thenReturn(fakeOrder);
-
-        var result = orderService.refundOrder(orderId);
-
-        assertEquals(OrderStatus.REFUNDED, result.status());
-        assertThat(fakeOrder.getItems()).hasSize(1);
-        verifyNoInteractions(productInternalApi);
-    }
-
-    @Test
-    public void refundOrder_WhenOrderDoesNotExist_ShouldThrowOrderNotFoundException() {
-        Exception result = assertThrows(OrderNotFoundException.class, () -> orderService.refundOrder(orderId));
-
-        assertEquals("Order could not be found.", result.getMessage());
-    }
-
-    /*
-     * 
      * paymentInProgress
      * 
      */
