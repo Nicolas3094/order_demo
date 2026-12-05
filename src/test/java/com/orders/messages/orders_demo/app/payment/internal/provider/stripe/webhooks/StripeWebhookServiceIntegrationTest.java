@@ -35,6 +35,7 @@ import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
 import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemEntity;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.checkout.PaymentCheckoutStateService;
@@ -43,7 +44,6 @@ import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPa
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookPayloadException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookSignatureException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;

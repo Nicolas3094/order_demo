@@ -11,8 +11,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
 public class PaymentAttemptEntityTest {
 

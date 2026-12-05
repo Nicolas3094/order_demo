@@ -11,6 +11,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutRequest;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeProperties;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
@@ -18,7 +19,6 @@ import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptReposi
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 
 /** Owns short local checkout transactions; no external provider is called while a row is locked. */

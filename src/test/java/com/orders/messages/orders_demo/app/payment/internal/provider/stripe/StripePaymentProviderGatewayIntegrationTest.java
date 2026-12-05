@@ -17,8 +17,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.orders.messages.orders_demo.app.StripeHttpStub;
 import com.orders.messages.orders_demo.app.StripeHttpTestConfiguration;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderLookup;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderOutcome;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderResult;
@@ -49,7 +49,8 @@ class StripePaymentProviderGatewayIntegrationTest {
                 {"id":"pi_test_lookup","object":"payment_intent","status":"succeeded",
                  "amount":24600,"amount_received":24600,"currency":"mxn"}
                 """);
-        stripePaymentProviderGateway = new StripePaymentProviderGateway(stripeClient, new StripeAmountConverter(), new StripeAsyncPaymentFailureLookup(stripeClient));
+        stripePaymentProviderGateway = new StripePaymentProviderGateway(stripeClient, new StripeAmountConverter(),
+                new StripeAsyncPaymentFailureLookup(stripeClient));
         paymentLookup = new PaymentProviderLookup(PaymentProvider.STRIPE, CHECKOUT_ID, null,
                 new BigDecimal("246.00"), Currency.MXN);
     }

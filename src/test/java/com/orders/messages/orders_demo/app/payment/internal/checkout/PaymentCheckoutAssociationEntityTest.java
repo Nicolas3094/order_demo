@@ -11,10 +11,10 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
 class PaymentCheckoutAssociationEntityTest {
     private static final String CHECKOUT_ID = "cs_test_local";

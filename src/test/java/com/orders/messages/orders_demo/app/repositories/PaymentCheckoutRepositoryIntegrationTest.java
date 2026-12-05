@@ -14,10 +14,10 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
@@ -48,8 +48,10 @@ class PaymentCheckoutRepositoryIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldRejectSameCheckoutIdOnDifferentPaymentsForSameProvider() {
-        paymentRepository.saveAndFlush(createPayment(PaymentProvider.STRIPE, "shared-checkout", "https://checkout.stripe.test/first"));
-        var duplicateCheckoutPayment = createPayment(PaymentProvider.STRIPE, "shared-checkout", "https://checkout.stripe.test/second");
+        paymentRepository.saveAndFlush(
+                createPayment(PaymentProvider.STRIPE, "shared-checkout", "https://checkout.stripe.test/first"));
+        var duplicateCheckoutPayment = createPayment(PaymentProvider.STRIPE, "shared-checkout",
+                "https://checkout.stripe.test/second");
 
         assertThatThrownBy(() -> paymentRepository.saveAndFlush(duplicateCheckoutPayment))
                 .isInstanceOf(DataIntegrityViolationException.class).hasStackTraceContaining("uk_provider_checkout_id");
@@ -76,7 +78,8 @@ class PaymentCheckoutRepositoryIntegrationTest extends PostgresContainer {
                 createPayment(PaymentProvider.STRIPE, "cs_test_local", "https://checkout.stripe.test/local"));
         entityManager.clear();
 
-        assertThatThrownBy(() -> entityManager.createNativeQuery("UPDATE payment_attempt SET checkout_url = NULL WHERE id = :paymentId")
+        assertThatThrownBy(() -> entityManager
+                .createNativeQuery("UPDATE payment_attempt SET checkout_url = NULL WHERE id = :paymentId")
                 .setParameter("paymentId", savedPayment.getId()).executeUpdate())
                 .isInstanceOf(PersistenceException.class).hasStackTraceContaining("ck_payment_checkout_pair");
     }
@@ -87,7 +90,8 @@ class PaymentCheckoutRepositoryIntegrationTest extends PostgresContainer {
                 createPayment(PaymentProvider.STRIPE, "cs_test_local", "https://checkout.stripe.test/local"));
         entityManager.clear();
 
-        assertThatThrownBy(() -> entityManager.createNativeQuery("UPDATE payment_attempt SET provider_checkout_id = NULL WHERE id = :paymentId")
+        assertThatThrownBy(() -> entityManager
+                .createNativeQuery("UPDATE payment_attempt SET provider_checkout_id = NULL WHERE id = :paymentId")
                 .setParameter("paymentId", savedPayment.getId()).executeUpdate())
                 .isInstanceOf(PersistenceException.class).hasStackTraceContaining("ck_payment_checkout_pair");
     }

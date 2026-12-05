@@ -23,9 +23,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutRequest;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;

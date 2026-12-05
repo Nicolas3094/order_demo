@@ -26,9 +26,9 @@ import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutRequest;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
@@ -64,7 +64,8 @@ class PaymentCheckoutServiceTest {
                 stripeCheckoutResponse.sessionId(), stripeCheckoutResponse.checkoutUrl());
         when(stripeCheckoutService.createCheckoutSession(any())).thenReturn(stripeCheckoutResponse);
         when(checkoutStateService.associateCheckout(orderId, paymentId, PaymentProvider.STRIPE,
-                stripeCheckoutResponse.sessionId(), stripeCheckoutResponse.checkoutUrl())).thenReturn(expectedCheckoutResponse);
+                stripeCheckoutResponse.sessionId(), stripeCheckoutResponse.checkoutUrl()))
+                .thenReturn(expectedCheckoutResponse);
 
         var actualCheckoutResponse = paymentCheckoutService.createCheckout(orderId, createPaymentRequest);
 
@@ -90,7 +91,8 @@ class PaymentCheckoutServiceTest {
         var connectionFailure = new ApiConnectionException("Connection timed out.");
         when(stripeCheckoutService.createCheckoutSession(any())).thenThrow(connectionFailure);
 
-        assertThatThrownBy(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest)).isSameAs(connectionFailure);
+        assertThatThrownBy(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest))
+                .isSameAs(connectionFailure);
 
         verify(checkoutStateService, never())
                 .associateCheckout(any(), any(), any(), any(), any());
@@ -105,7 +107,8 @@ class PaymentCheckoutServiceTest {
         when(checkoutStateService.associateCheckout(orderId, paymentId, PaymentProvider.STRIPE,
                 "cs_test_local", "https://checkout.stripe.test/local")).thenThrow(associationFailure);
 
-        assertThatThrownBy(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest)).isSameAs(associationFailure);
+        assertThatThrownBy(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest))
+                .isSameAs(associationFailure);
     }
 
     @ParameterizedTest

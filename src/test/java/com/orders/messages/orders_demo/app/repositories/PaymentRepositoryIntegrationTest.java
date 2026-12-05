@@ -19,11 +19,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
@@ -71,7 +71,8 @@ class PaymentRepositoryIntegrationTest extends PostgresContainer {
         entityManager.clear();
 
         var persistedPaymentAttempt = paymentRepository.findById(savedPaymentAttempt.getId()).orElseThrow();
-        var storedCurrency = entityManager.createNativeQuery("SELECT currency FROM payment_attempt WHERE id = :paymentId")
+        var storedCurrency = entityManager
+                .createNativeQuery("SELECT currency FROM payment_attempt WHERE id = :paymentId")
                 .setParameter("paymentId", savedPaymentAttempt.getId())
                 .getSingleResult();
 

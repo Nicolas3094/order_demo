@@ -5,13 +5,13 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookPayloadException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookSignatureException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeAmountConverter;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeProperties;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
@@ -25,7 +25,6 @@ import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.Stri
 
 @Service
 public class StripeWebhookService {
-
 
     private final StripeProperties stripeProperties;
     private final PaymentAttemptRepository paymentAttemptRepository;

@@ -21,8 +21,8 @@ import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
 
 import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 
 @Entity
 @Check(name = "ck_payment_checkout_pair", constraints = "(provider_checkout_id IS NULL AND checkout_url IS NULL) OR (provider_checkout_id IS NOT NULL AND checkout_url IS NOT NULL)")

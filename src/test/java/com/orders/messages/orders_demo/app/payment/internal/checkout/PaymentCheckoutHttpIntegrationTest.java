@@ -59,9 +59,9 @@ import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeAsyncPaymentFailure;
 import com.orders.messages.orders_demo.app.payment.internal.reconciliation.PaymentReconciliationJob;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
@@ -86,7 +86,6 @@ class PaymentCheckoutHttpIntegrationTest extends PostgresContainer {
     private static final AtomicInteger NEXT_CLIENT_ADDRESS = new AtomicInteger();
     private final String testClientAddress = "2001:db8::"
             + Integer.toHexString(NEXT_CLIENT_ADDRESS.incrementAndGet());
-
 
     private static final String PASSWORD = "strong_password";
     private static final String CHECKOUT_ID = "cs_test_http_checkout";

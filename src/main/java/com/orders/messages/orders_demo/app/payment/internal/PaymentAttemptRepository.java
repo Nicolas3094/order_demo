@@ -14,7 +14,7 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 
 public interface PaymentAttemptRepository extends JpaRepository<PaymentAttemptEntity, UUID> {
     Optional<PaymentAttemptEntity> findByIdempotencyKey(String idempotencyKey);

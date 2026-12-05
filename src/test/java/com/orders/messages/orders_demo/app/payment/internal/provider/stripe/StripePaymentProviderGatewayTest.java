@@ -23,9 +23,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderLookup;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderOutcome;
 import com.orders.messages.orders_demo.app.payment.internal.provider.PaymentProviderResult;
@@ -62,7 +62,8 @@ class StripePaymentProviderGatewayTest {
 
     @BeforeEach
     void setUp() {
-        stripePaymentProviderGateway = new StripePaymentProviderGateway(stripeClient, new StripeAmountConverter(), asyncFailureLookup);
+        stripePaymentProviderGateway = new StripePaymentProviderGateway(stripeClient, new StripeAmountConverter(),
+                asyncFailureLookup);
         paymentLookup = new PaymentProviderLookup(PaymentProvider.STRIPE, CHECKOUT_ID, null,
                 new BigDecimal("246.00"), Currency.MXN);
     }
@@ -409,7 +410,8 @@ class StripePaymentProviderGatewayTest {
 
     @ParameterizedTest
     @ValueSource(strings = { "requires_payment_method", "canceled" })
-    void lookupPayment_WhenMatchingAsyncFailureIsConfirmed_ShouldReturnNormalizedFailure(String intentStatus) throws Exception {
+    void lookupPayment_WhenMatchingAsyncFailureIsConfirmed_ShouldReturnNormalizedFailure(String intentStatus)
+            throws Exception {
         mockCheckoutService();
         when(sessionService.retrieve(CHECKOUT_ID)).thenReturn(createCheckoutSession("complete", "unpaid"));
         when(stripeV1Services.paymentIntents()).thenReturn(paymentIntentService);
