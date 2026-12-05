@@ -10,9 +10,11 @@ import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFou
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
+import com.orders.messages.orders_demo.app.payment.api.PaymentRefundResponse;
 import com.orders.messages.orders_demo.app.payment.internal.checkout.PaymentCheckoutService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
+import com.orders.messages.orders_demo.app.payment.internal.refund.PaymentRefundService;
 import com.stripe.exception.StripeException;
 
 /**
@@ -27,21 +29,25 @@ public class PaymentAttemptService {
     private final PaymentAttemptRepository paymentAttemptRepository;
     private final OrderInternalApi orderInternalApi;
     private final PaymentCheckoutService paymentCheckoutService;
+    private final PaymentRefundService paymentRefundService;
 
     /**
-     * Creates the service for payment queries and checkout initialization.
+     * Creates the service for payment queries, checkout and refunds.
      *
      * @param paymentAttemptRepository payment attempt queries
      * @param orderInternalApi         order existence validation
      * @param paymentCheckoutService   local payment preparation and provider checkout coordination
+     * @param paymentRefundService     local refund preparation and provider refund coordination
      */
     public PaymentAttemptService(
             PaymentAttemptRepository paymentAttemptRepository,
             OrderInternalApi orderInternalApi,
-            PaymentCheckoutService paymentCheckoutService) {
+            PaymentCheckoutService paymentCheckoutService,
+            PaymentRefundService paymentRefundService) {
         this.paymentAttemptRepository = paymentAttemptRepository;
         this.orderInternalApi = orderInternalApi;
         this.paymentCheckoutService = paymentCheckoutService;
+        this.paymentRefundService = paymentRefundService;
     }
 
     /**
@@ -99,16 +105,15 @@ public class PaymentAttemptService {
     }
 
     /**
-     * Placeholder for requesting a refund of a payment belonging to the given order.
-     * No provider request or local state change is performed yet.
+     * Delegates a full refund to the refund coordinator.
+     * The caller must have permission to request refunds. This method opens no transaction.
      *
      * @param orderId   order associated with the payment
      * @param paymentId payment to refund
-     * @return null until the refund flow is implemented
+     * @return the new or existing refund with its stored status
      */
-    public PaymentAttemptResponse requestRefund(UUID orderId, UUID paymentId) {
-        // TODO: Implement refund validation, provider coordination and result tracking.
-        return null;
+    public PaymentRefundResponse requestRefund(UUID orderId, UUID paymentId) {
+        return paymentRefundService.initializeRefund(orderId, paymentId);
     }
 
     /**

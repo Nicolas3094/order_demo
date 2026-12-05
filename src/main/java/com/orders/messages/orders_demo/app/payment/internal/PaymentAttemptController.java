@@ -20,6 +20,7 @@ import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
+import com.orders.messages.orders_demo.app.payment.api.PaymentRefundResponse;
 import com.orders.messages.orders_demo.app.payment.internal.cancellation.PaymentCancellationService;
 
 import jakarta.validation.Valid;
@@ -95,12 +96,12 @@ public class PaymentAttemptController {
         return ResponseEntity.ok(paymentCancellationService.cancelPayment(orderId, paymentId));
     }
 
-    /** Exposes the future admin refund operation without reporting an unimplemented refund as successful. */
+    /** Requests a full refund. Access to this endpoint is restricted to administrators by security configuration. */
     @PostMapping("/{paymentId}/refunds")
-    public ResponseEntity<PaymentAttemptResponse> requestRefund(
+    public ResponseEntity<PaymentRefundResponse> requestRefund(
             @PathVariable UUID orderId,
             @PathVariable UUID paymentId) {
-        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED)
+        return ResponseEntity.status(HttpStatus.CREATED)
                 .body(paymentAttemptService.requestRefund(orderId, paymentId));
     }
 

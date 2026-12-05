@@ -38,6 +38,7 @@ import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWe
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookSignatureException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentRefundNotFoundException;
 import com.orders.messages.orders_demo.app.product.internal.exceptions.InvalidProductException;
 import com.orders.messages.orders_demo.app.product.internal.exceptions.ProductNotFoundException;
 
@@ -74,7 +75,8 @@ public class GlobalExceptionHandler {
             PaymentNotFoundException.class,
             OrderItemNotFoundException.class,
             OrderNotFoundException.class,
-            CustomerNotFoundException.class
+            CustomerNotFoundException.class,
+            PaymentRefundNotFoundException.class
     })
     public ResponseEntity<ErrorResponse> handleNotFoundExceptions(
             RuntimeException exception, HttpServletRequest request) {
