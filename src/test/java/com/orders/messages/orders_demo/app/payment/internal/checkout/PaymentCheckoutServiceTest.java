@@ -27,10 +27,10 @@ import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptReque
 import com.orders.messages.orders_demo.app.payment.api.PaymentAttemptResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutRequest;
+import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutRequest;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
 import com.stripe.exception.ApiConnectionException;
 

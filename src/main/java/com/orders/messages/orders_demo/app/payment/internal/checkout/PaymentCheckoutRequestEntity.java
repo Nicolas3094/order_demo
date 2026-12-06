@@ -8,8 +8,8 @@ import org.hibernate.annotations.OnDelete;
 import org.hibernate.annotations.OnDeleteAction;
 
 import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutRequest;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutRequest;
 import com.stripe.Stripe;
 
 import jakarta.persistence.Column;

@@ -24,6 +24,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutRequest;
 import com.stripe.StripeClient;
 import com.stripe.exception.ApiConnectionException;
 import com.stripe.model.checkout.Session;
@@ -60,7 +61,8 @@ class StripeCheckoutServiceTest {
         var stripeCheckoutRequest = new StripeCheckoutRequest(UUID.randomUUID(), new BigDecimal("150.50"), currency);
         var expectedCheckoutSession = createSession("cs_test_local", "https://checkout.stripe.test/local");
         mockSessionService();
-        when(sessionService.create(any(SessionCreateParams.class), any(RequestOptions.class))).thenReturn(expectedCheckoutSession);
+        when(sessionService.create(any(SessionCreateParams.class), any(RequestOptions.class)))
+                .thenReturn(expectedCheckoutSession);
 
         var stripeCheckoutResponse = stripeCheckoutService.createCheckoutSession(stripeCheckoutRequest);
 
@@ -74,7 +76,8 @@ class StripeCheckoutServiceTest {
         assertThat(sessionParams.getSuccessUrl()).isEqualTo(SUCCESS_URL);
         assertThat(sessionParams.getCancelUrl()).isEqualTo(CANCEL_URL);
         assertThat(sessionParams.getClientReferenceId()).isEqualTo(stripeCheckoutRequest.paymentAttemptId().toString());
-        assertThat(sessionParams.getMetadata()).containsEntry("paymentAttemptId", stripeCheckoutRequest.paymentAttemptId().toString());
+        assertThat(sessionParams.getMetadata()).containsEntry("paymentAttemptId",
+                stripeCheckoutRequest.paymentAttemptId().toString());
         assertThat(sessionParams.getPaymentIntentData().getMetadata())
                 .containsEntry("paymentAttemptId", stripeCheckoutRequest.paymentAttemptId().toString());
         assertThat(sessionParams.getLineItems()).hasSize(1);
@@ -166,7 +169,8 @@ class StripeCheckoutServiceTest {
 
     @ParameterizedTest
     @CsvSource(value = { "NULL, https://checkout.stripe.test/local", "cs_test_local, NULL" }, nullValues = "NULL")
-    void createCheckoutSession_WhenStripeResponseIsIncomplete_ShouldReject(String sessionId, String checkoutUrl) throws Exception {
+    void createCheckoutSession_WhenStripeResponseIsIncomplete_ShouldReject(String sessionId, String checkoutUrl)
+            throws Exception {
         var stripeCheckoutRequest = createValidCheckoutRequest();
         mockSessionService();
         when(sessionService.create(any(SessionCreateParams.class), any(RequestOptions.class)))
@@ -182,15 +186,18 @@ class StripeCheckoutServiceTest {
         var stripeCheckoutRequest = createValidCheckoutRequest();
         var connectionFailure = new ApiConnectionException("Stripe connection timed out.");
         mockSessionService();
-        when(sessionService.create(any(SessionCreateParams.class), any(RequestOptions.class))).thenThrow(connectionFailure);
+        when(sessionService.create(any(SessionCreateParams.class), any(RequestOptions.class)))
+                .thenThrow(connectionFailure);
 
-        assertThatThrownBy(() -> stripeCheckoutService.createCheckoutSession(stripeCheckoutRequest)).isSameAs(connectionFailure);
+        assertThatThrownBy(() -> stripeCheckoutService.createCheckoutSession(stripeCheckoutRequest))
+                .isSameAs(connectionFailure);
 
         verify(sessionService).create(any(SessionCreateParams.class), any(RequestOptions.class));
     }
 
     private StripeCheckoutService createCheckoutService(String successUrl, String cancelUrl) {
-        return new StripeCheckoutService(stripeClient, new StripeProperties("sk_test_local", "whsec_test_local", successUrl, cancelUrl),
+        return new StripeCheckoutService(stripeClient,
+                new StripeProperties("sk_test_local", "whsec_test_local", successUrl, cancelUrl),
                 new StripeAmountConverter());
     }
 

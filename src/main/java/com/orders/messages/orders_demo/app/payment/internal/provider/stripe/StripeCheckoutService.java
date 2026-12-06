@@ -6,6 +6,8 @@ import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutRequest;
+import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutResponse;
 import com.stripe.StripeClient;
 import com.stripe.exception.StripeException;
 import com.stripe.net.RequestOptions;
@@ -49,9 +51,11 @@ public class StripeCheckoutService {
         Objects.requireNonNull(stripeCheckoutRequest.paymentAttemptId(), "Payment attempt ID is required.");
 
         String successUrl = stripeCheckoutRequest.successUrl() != null
-                ? stripeCheckoutRequest.successUrl() : stripeProperties.successUrl();
+                ? stripeCheckoutRequest.successUrl()
+                : stripeProperties.successUrl();
         String cancelUrl = stripeCheckoutRequest.cancelUrl() != null
-                ? stripeCheckoutRequest.cancelUrl() : stripeProperties.cancelUrl();
+                ? stripeCheckoutRequest.cancelUrl()
+                : stripeProperties.cancelUrl();
         validateReturnUrls(successUrl, cancelUrl);
 
         long amountInMinorUnits = stripeAmountConverter.toMinorUnits(

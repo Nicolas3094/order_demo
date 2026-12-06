@@ -4,8 +4,7 @@ import java.math.BigDecimal;
 import java.util.UUID;
 
 import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutRequest;
-
+import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutRequest;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 
 /** Immutable payment snapshot used outside the database transaction, without a managed entity. */
