@@ -4,8 +4,11 @@ import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
 import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookPayloadException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentRefundNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeAmountConverter;
@@ -36,6 +39,7 @@ public class PaymentRefundTransitionService {
      * @param stripeRefund    refund data received from Stripe
      * @param paymentRefundId local refund ID read from the webhook metadata
      * @throws PaymentRefundNotFoundException if the local refund does not exist
+     * @throws InvalidWebhookPayloadException if a required field is missing or blank
      * @throws PaymentProviderException       if the local provider is not Stripe
      * @throws InvalidPaymentStateException   if the data does not match or the
      *                                        entity rejects the state change
@@ -77,8 +81,10 @@ public class PaymentRefundTransitionService {
      * @param stripeRefund    Stripe data to check
      * @param persistedRefund locked local refund used for comparison
      * @throws PaymentProviderException     if the local provider is not Stripe
-     * @throws InvalidPaymentStateException if the Stripe refund ID is null or
-     *                                      the payment reference, amount, currency or stored refund reference differs
+     * @throws InvalidWebhookPayloadException if the refund ID, payment reference, amount,
+     *         currency or status is missing, or a required text field is blank
+     * @throws InvalidPaymentStateException if the payment reference, amount, currency
+     *         or stored refund reference differs
      */
     private void validateRefunds(Refund stripeRefund, PaymentRefundEntity persistedRefund) {
 
@@ -86,12 +92,28 @@ public class PaymentRefundTransitionService {
             throw new PaymentProviderException("Refund works with Stripe only.");
         }
 
-        if (stripeRefund.getId() == null) {
-            throw new InvalidPaymentStateException("Stripe refund ID is null.");
+        if (!StringUtils.hasText(stripeRefund.getId())) {
+            throw new InvalidWebhookPayloadException("Webhook refund ID is required.");
+        }
+
+        if (!StringUtils.hasText(stripeRefund.getPaymentIntent())) {
+            throw new InvalidWebhookPayloadException("Webhook refund payment intent is required.");
         }
 
         if (!stripeRefund.getPaymentIntent().equals(persistedRefund.getProviderPaymentRef())) {
             throw new InvalidPaymentStateException("Payment intent does not match.");
+        }
+
+        if (stripeRefund.getAmount() == null) {
+            throw new InvalidWebhookPayloadException("Webhook refund amount is required.");
+        }
+
+        if (!StringUtils.hasText(stripeRefund.getCurrency())) {
+            throw new InvalidWebhookPayloadException("Webhook refund currency is required.");
+        }
+
+        if (!StringUtils.hasText(stripeRefund.getStatus())) {
+            throw new InvalidWebhookPayloadException("Webhook refund status is required.");
         }
 
         long persistedAmount = stripeAmountConverter.toMinorUnits(
