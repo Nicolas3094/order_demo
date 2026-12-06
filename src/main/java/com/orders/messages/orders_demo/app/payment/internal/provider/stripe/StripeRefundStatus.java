@@ -30,4 +30,9 @@ public enum StripeRefundStatus {
         return NAME_TO_OBJECT.getOrDefault(name, UNKNOWN);
     }
 
+    @Override
+    public String toString() {
+        return this.name;
+    }
+
 }

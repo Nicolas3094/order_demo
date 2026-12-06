@@ -41,6 +41,7 @@ import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeRefundStatus;
 import com.stripe.exception.InvalidRequestException;
 
 import jakarta.persistence.EntityManager;
@@ -52,6 +53,7 @@ import jakarta.persistence.EntityManager;
         "payments.expiration.initial-delay=3600000"
 })
 class PaymentRefundServiceIntegrationTest extends PostgresContainer {
+
     private static final String PROVIDER_PAYMENT_REF = "pi_refund_original";
     private static final String PROVIDER_REFUND_ID = "re_refund_confirmed";
     private static final String FAILURE_REASON = "declined";
@@ -82,10 +84,14 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
     void setUp() {
         stripeStub.reset();
         paymentIdempotencyKey = UUID.randomUUID().toString();
+
         transactionTemplate.executeWithoutResult(transactionStatus -> {
+
             var customer = customerRepository.saveAndFlush(
                     new CustomerEntity(UUID.randomUUID() + "@example.com", "Refund customer"));
+
             customerId = customer.getId();
+
             var order = OrderEntity.builder().customerId(customerId).currency(Currency.MXN)
                     .addItem(OrderItemEntity.builder()
                             .sku("REFUND-SKU")
@@ -94,18 +100,21 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
                             .unitPrice(new BigDecimal("123.00"))
                             .build())
                     .build();
+
             order.paymentInProgress();
             order.markAsPaid();
             orderId = orderRepository.saveAndFlush(order).getId();
-            paymentId = paymentAttemptRepository.saveAndFlush(PaymentAttemptEntity.builder()
-                    .orderId(orderId)
-                    .provider(PaymentProvider.STRIPE)
-                    .providerRef(PROVIDER_PAYMENT_REF)
-                    .idempotencyKey(paymentIdempotencyKey)
-                    .amount(new BigDecimal("246.00"))
-                    .currency(Currency.MXN)
-                    .status(PaymentStatus.SUCCEEDED)
-                    .build())
+
+            paymentId = paymentAttemptRepository.saveAndFlush(
+                    PaymentAttemptEntity.builder()
+                            .orderId(orderId)
+                            .provider(PaymentProvider.STRIPE)
+                            .providerRef(PROVIDER_PAYMENT_REF)
+                            .idempotencyKey(paymentIdempotencyKey)
+                            .amount(new BigDecimal("246.00"))
+                            .currency(Currency.MXN)
+                            .status(PaymentStatus.SUCCEEDED)
+                            .build())
                     .getId();
         });
     }
@@ -125,10 +134,14 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
     }
 
     @ParameterizedTest
-    @CsvSource({ "pending,PENDING", "succeeded,SUCCEEDED", "failed,FAILED",
-            "requires_action,REQUIRES_ACTION", "canceled,CANCELLED" })
+    @CsvSource({
+            "PENDING,PENDING",
+            "SUCCEEDED,SUCCEEDED",
+            "FAILED,FAILED",
+            "REQUIRES_ACTION,REQUIRES_ACTION",
+            "CANCELED,CANCELLED" })
     void shouldPersistStripeRefundResultWithoutChangingOriginalPaymentOrPaidOrder(
-            String stripeStatus, RefundStatus refundStatus) throws Exception {
+            StripeRefundStatus stripeStatus, RefundStatus refundStatus) throws Exception {
         respondWithStripeRefund(stripeStatus);
 
         var paymentRefundResponse = paymentRefundService.initializeRefund(orderId, paymentId);
@@ -156,7 +169,7 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldPersistFailureReasonReturnedByStripe() {
-        respondWithStripeRefund("failed");
+        respondWithStripeRefund(StripeRefundStatus.FAILED);
 
         var paymentRefundResponse = paymentRefundService.initializeRefund(orderId, paymentId);
 
@@ -165,8 +178,8 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "pending", "requires_action", "succeeded", "failed", "canceled" })
-    void shouldReuseStoredRefundWithoutAnotherProviderRequest(String stripeStatus) {
+    @EnumSource(value = StripeRefundStatus.class, mode = EnumSource.Mode.EXCLUDE, names = { "UNKNOWN" })
+    void shouldReuseStoredRefundWithoutAnotherProviderRequest(StripeRefundStatus stripeStatus) {
         respondWithStripeRefund(stripeStatus);
         var firstRefundResponse = paymentRefundService.initializeRefund(orderId, paymentId);
         stripeStub.drainRequests();
@@ -196,7 +209,7 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
         assertThat(createdRefund.getFailureReason()).isNull();
         assertOriginalPaymentAndOrderUnchanged();
 
-        respondWithStripeRefund("succeeded");
+        respondWithStripeRefund(StripeRefundStatus.SUCCEEDED);
 
         var retriedRefundResponse = paymentRefundService.initializeRefund(orderId, paymentId);
 
@@ -214,7 +227,7 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
             return paymentRefundRepository.saveAndFlush(PaymentRefundEntity.builder()
                     .paymentAttempt(paymentAttempt).idempotencyKey(paymentIdempotencyKey).build()).getId();
         });
-        respondWithStripeRefund("succeeded");
+        respondWithStripeRefund(StripeRefundStatus.SUCCEEDED);
 
         var paymentRefundResponse = paymentRefundService.initializeRefund(orderId, paymentId);
 
@@ -225,7 +238,7 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldKeepCreatedRefundWhenStripeReturnsUnknownStatus() {
-        respondWithStripeRefund("unsupported_status");
+        respondWithStripeRefund(StripeRefundStatus.UNKNOWN);
 
         Throwable refundFailure = catchThrowable(() -> paymentRefundService.initializeRefund(orderId, paymentId));
 
@@ -328,7 +341,7 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldReuseOneLocalRefundAndProviderKeyWhenTwoRequestsRunConcurrently() throws Exception {
-        respondWithStripeRefund("succeeded");
+        respondWithStripeRefund(StripeRefundStatus.SUCCEEDED);
         var refundStart = new CountDownLatch(1);
         var refundExecutor = Executors.newFixedThreadPool(2);
 
@@ -393,10 +406,17 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
         });
     }
 
-    private void respondWithStripeRefund(String stripeStatus) {
+    private void respondWithStripeRefund(StripeRefundStatus stripeStatus) {
         stripeStub.respondTo("POST", "/v1/refunds", 200, """
-                {"id":"%s","object":"refund","status":"%s",
-                 "payment_intent":"%s","amount":24600,"currency":"mxn","failure_reason":"%s"}
+                {
+                    "id":"%s",
+                    "object":"refund",
+                    "status":"%s",
+                    "payment_intent":"%s",
+                    "amount":24600,
+                    "currency":"mxn",
+                    "failure_reason":"%s"
+                }
                 """.formatted(PROVIDER_REFUND_ID, stripeStatus, PROVIDER_PAYMENT_REF, FAILURE_REASON));
     }
 }

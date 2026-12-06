@@ -3,6 +3,8 @@ package com.orders.messages.orders_demo.app.payment.internal.provider.stripe;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.UUID;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -33,17 +35,17 @@ public class StripeRefundServiceIntegrationTest {
 
     private StripeRefundService stripeRefundService;
 
-    private static final String PAYMENT_INTENT = "pi_1GszsK2eZvKYlo2CfhZyoZLp";
-    private static final String REFUND_ID = "re_1Nispe2eZvKYlo2Cd31jOCgZ";
-    private static final String IDEMPOTENCY_KEY = "local-refund-001";
+    private static final String PAYMENT_INTENT_ID = "pi_1GszsK2eZvKYlo2CfhZyoZLp";
+    private static final String REFUND_INTENT_ID = "re_1Nispe2eZvKYlo2Cd31jOCgZ";
     private static final String REFUNDS_PATH = "/v1/refunds";
+
+    private UUID paymentRefundId;
 
     @BeforeEach
     void setUp() {
+        paymentRefundId = UUID.randomUUID();
         stripeStub.reset();
-        stripeStub.respondTo("POST",
-                "/v1/refunds",
-                200,
+        stripeStub.respondTo("POST", REFUNDS_PATH, 200,
                 """
                         {
                           "id": "re_1Nispe2eZvKYlo2Cd31jOCgZ",
@@ -76,19 +78,20 @@ public class StripeRefundServiceIntegrationTest {
 
     @Test
     void shouldCreateRefundWithAllValidEntries() throws Exception {
-        var refundResponse = stripeRefundService.createRefund(PAYMENT_INTENT, IDEMPOTENCY_KEY);
+        var refundResponse = stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID);
 
         var stripeRequest = stripeStub.awaitRequest();
         assertThat(stripeRequest.method()).isEqualTo("POST");
         assertThat(stripeRequest.path()).isEqualTo(REFUNDS_PATH);
         assertThat(stripeRequest.authorization()).isEqualTo("Bearer sk_test_local_http_stub");
-        assertThat(stripeRequest.idempotencyKey()).isEqualTo("refund:" + IDEMPOTENCY_KEY);
-        assertThat(stripeRequest.form()).containsEntry("payment_intent", PAYMENT_INTENT)
+        assertThat(stripeRequest.idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
+        assertThat(stripeRequest.form()).containsEntry("payment_intent", PAYMENT_INTENT_ID)
+                .containsEntry("metadata[paymentRefundId]", paymentRefundId.toString())
                 .doesNotContainKeys("amount", "reason");
         assertThat(stripeStub.receivedRequests()).isEmpty();
         assertThat(refundResponse).isNotNull();
-        assertThat(refundResponse.getId()).isEqualTo("re_1Nispe2eZvKYlo2Cd31jOCgZ");
-        assertThat(refundResponse.getPaymentIntent()).isEqualTo(PAYMENT_INTENT);
+        assertThat(refundResponse.getId()).isEqualTo(REFUND_INTENT_ID);
+        assertThat(refundResponse.getPaymentIntent()).isEqualTo(PAYMENT_INTENT_ID);
         assertThat(refundResponse.getAmount()).isEqualTo(1000L);
         assertThat(refundResponse.getCurrency()).isEqualTo("usd");
         assertThat(refundResponse.getStatus()).isEqualTo("succeeded");
@@ -99,13 +102,14 @@ public class StripeRefundServiceIntegrationTest {
     void shouldSendRefundReasonUsingStripeExpectedValue(RefundCreateParams.Reason refundReason) throws Exception {
         stripeStub.respondTo("POST", REFUNDS_PATH, 200, refundResponseJson("succeeded", refundReason.getValue()));
 
-        var refundResponse = stripeRefundService.createRefund(PAYMENT_INTENT, IDEMPOTENCY_KEY, refundReason);
+        var refundResponse = stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID, refundReason);
 
         var stripeRequest = stripeStub.awaitRequest();
         assertThat(stripeRequest.method()).isEqualTo("POST");
         assertThat(stripeRequest.path()).isEqualTo(REFUNDS_PATH);
-        assertThat(stripeRequest.idempotencyKey()).isEqualTo("refund:" + IDEMPOTENCY_KEY);
-        assertThat(stripeRequest.form()).containsEntry("payment_intent", PAYMENT_INTENT)
+        assertThat(stripeRequest.idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
+        assertThat(stripeRequest.form()).containsEntry("payment_intent", PAYMENT_INTENT_ID)
+                .containsEntry("metadata[paymentRefundId]", paymentRefundId.toString())
                 .containsEntry("reason", refundReason.getValue())
                 .doesNotContainKey("amount");
         assertThat(refundResponse.getReason()).isEqualTo(refundReason.getValue());
@@ -117,10 +121,10 @@ public class StripeRefundServiceIntegrationTest {
     void shouldReturnProviderRefundStatusWithoutAssumingSuccess(String refundStatus) throws Exception {
         stripeStub.respondTo("POST", REFUNDS_PATH, 200, refundResponseJson(refundStatus, null));
 
-        var refundResponse = stripeRefundService.createRefund(PAYMENT_INTENT, IDEMPOTENCY_KEY);
+        var refundResponse = stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID);
 
-        assertThat(refundResponse.getId()).isEqualTo(REFUND_ID);
-        assertThat(refundResponse.getPaymentIntent()).isEqualTo(PAYMENT_INTENT);
+        assertThat(refundResponse.getId()).isEqualTo(REFUND_INTENT_ID);
+        assertThat(refundResponse.getPaymentIntent()).isEqualTo(PAYMENT_INTENT_ID);
         assertThat(refundResponse.getAmount()).isEqualTo(1000L);
         assertThat(refundResponse.getCurrency()).isEqualTo("usd");
         assertThat(refundResponse.getStatus()).isEqualTo(refundStatus);
@@ -132,13 +136,13 @@ public class StripeRefundServiceIntegrationTest {
     void shouldReuseSameProviderKeyAndParametersWhenRefundRequestIsRetried() throws Exception {
         var refundReason = RefundCreateParams.Reason.REQUESTED_BY_CUSTOMER;
 
-        stripeRefundService.createRefund(PAYMENT_INTENT, IDEMPOTENCY_KEY, refundReason);
-        stripeRefundService.createRefund(PAYMENT_INTENT, IDEMPOTENCY_KEY, refundReason);
+        stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID, refundReason);
+        stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID, refundReason);
 
         var firstStripeRequest = stripeStub.awaitRequest();
         var repeatedStripeRequest = stripeStub.awaitRequest();
-        assertThat(firstStripeRequest.idempotencyKey()).isEqualTo("refund:" + IDEMPOTENCY_KEY);
-        assertThat(firstStripeRequest.form()).containsEntry("payment_intent", PAYMENT_INTENT)
+        assertThat(firstStripeRequest.idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
+        assertThat(firstStripeRequest.form()).containsEntry("payment_intent", PAYMENT_INTENT_ID)
                 .containsEntry("reason", "requested_by_customer")
                 .doesNotContainKey("amount");
         assertThat(repeatedStripeRequest).isEqualTo(firstStripeRequest);
@@ -152,7 +156,7 @@ public class StripeRefundServiceIntegrationTest {
                  "code":"charge_already_refunded","param":"payment_intent"}}
                 """);
 
-        assertThatThrownBy(() -> stripeRefundService.createRefund(PAYMENT_INTENT, IDEMPOTENCY_KEY))
+        assertThatThrownBy(() -> stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID))
                 .isInstanceOfSatisfying(InvalidRequestException.class, stripeFailure -> {
                     assertThat(stripeFailure.getStatusCode()).isEqualTo(400);
                     assertThat(stripeFailure.getCode()).isEqualTo("charge_already_refunded");
@@ -160,7 +164,7 @@ public class StripeRefundServiceIntegrationTest {
                     assertThat(stripeFailure.getMessage()).contains("Payment has already been refunded.");
                 });
 
-        assertThat(stripeStub.awaitRequest().idempotencyKey()).isEqualTo("refund:" + IDEMPOTENCY_KEY);
+        assertThat(stripeStub.awaitRequest().idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
         assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
@@ -170,7 +174,7 @@ public class StripeRefundServiceIntegrationTest {
                 {"error":{"type":"invalid_request_error","message":"Invalid API Key provided."}}
                 """);
 
-        assertThatThrownBy(() -> stripeRefundService.createRefund(PAYMENT_INTENT, IDEMPOTENCY_KEY))
+        assertThatThrownBy(() -> stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID))
                 .isInstanceOfSatisfying(AuthenticationException.class, stripeFailure -> {
                     assertThat(stripeFailure.getStatusCode()).isEqualTo(401);
                     assertThat(stripeFailure.getMessage()).contains("Invalid API Key provided.");
@@ -186,13 +190,13 @@ public class StripeRefundServiceIntegrationTest {
                 {"error":{"type":"api_error","message":"Stripe refund service unavailable."}}
                 """);
 
-        assertThatThrownBy(() -> stripeRefundService.createRefund(PAYMENT_INTENT, IDEMPOTENCY_KEY))
+        assertThatThrownBy(() -> stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID))
                 .isInstanceOfSatisfying(ApiException.class, stripeFailure -> {
                     assertThat(stripeFailure.getStatusCode()).isEqualTo(500);
                     assertThat(stripeFailure.getMessage()).contains("Stripe refund service unavailable.");
                 });
 
-        assertThat(stripeStub.awaitRequest().idempotencyKey()).isEqualTo("refund:" + IDEMPOTENCY_KEY);
+        assertThat(stripeStub.awaitRequest().idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
         assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
@@ -202,13 +206,13 @@ public class StripeRefundServiceIntegrationTest {
                 {"error":{"type":"idempotency_error","message":"Key was already used with different parameters."}}
                 """);
 
-        assertThatThrownBy(() -> stripeRefundService.createRefund(PAYMENT_INTENT, IDEMPOTENCY_KEY))
+        assertThatThrownBy(() -> stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID))
                 .isInstanceOfSatisfying(IdempotencyException.class, stripeFailure -> {
                     assertThat(stripeFailure.getStatusCode()).isEqualTo(400);
                     assertThat(stripeFailure.getMessage()).contains("different parameters");
                 });
 
-        assertThat(stripeStub.awaitRequest().idempotencyKey()).isEqualTo("refund:" + IDEMPOTENCY_KEY);
+        assertThat(stripeStub.awaitRequest().idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
         assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
@@ -216,14 +220,15 @@ public class StripeRefundServiceIntegrationTest {
     void shouldPropagateConnectionFailureWhileKeepingRefundRequestIdentity() {
         stripeStub.disconnectOn("POST", REFUNDS_PATH);
 
-        assertThatThrownBy(() -> stripeRefundService.createRefund(PAYMENT_INTENT, IDEMPOTENCY_KEY))
+        assertThatThrownBy(() -> stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID))
                 .isInstanceOf(ApiConnectionException.class);
 
         assertThat(stripeStub.receivedRequests()).isNotEmpty().allSatisfy(stripeRequest -> {
             assertThat(stripeRequest.method()).isEqualTo("POST");
             assertThat(stripeRequest.path()).isEqualTo(REFUNDS_PATH);
-            assertThat(stripeRequest.idempotencyKey()).isEqualTo("refund:" + IDEMPOTENCY_KEY);
-            assertThat(stripeRequest.form()).containsEntry("payment_intent", PAYMENT_INTENT)
+            assertThat(stripeRequest.idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
+            assertThat(stripeRequest.form()).containsEntry("payment_intent", PAYMENT_INTENT_ID)
+                .containsEntry("metadata[paymentRefundId]", paymentRefundId.toString())
                     .doesNotContainKeys("amount", "reason");
         });
     }
@@ -231,8 +236,15 @@ public class StripeRefundServiceIntegrationTest {
     private String refundResponseJson(String refundStatus, String refundReason) {
         String reasonJson = refundReason == null ? "null" : "\"" + refundReason + "\"";
         return """
-                {"id":"%s","object":"refund","amount":1000,"currency":"usd",
-                 "payment_intent":"%s","status":"%s","reason":%s}
-                """.formatted(REFUND_ID, PAYMENT_INTENT, refundStatus, reasonJson);
+                {
+                    "id":"%s",
+                    "object":"refund",
+                    "amount":1000,
+                    "currency":"usd",
+                    "payment_intent":"%s",
+                    "status":"%s",
+                    "reason":%s
+                }
+                """.formatted(REFUND_INTENT_ID, PAYMENT_INTENT_ID, refundStatus, reasonJson);
     }
 }

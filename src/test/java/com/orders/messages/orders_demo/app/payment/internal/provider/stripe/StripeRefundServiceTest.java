@@ -2,11 +2,14 @@ package com.orders.messages.orders_demo.app.payment.internal.provider.stripe;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.InstanceOfAssertFactories.MAP;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+
+import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,8 +34,8 @@ import com.stripe.service.V1Services;
 
 @ExtendWith(MockitoExtension.class)
 class StripeRefundServiceTest {
+
     private static final String PAYMENT_INTENT_ID = "pi_test_refund";
-    private static final String REFUND_IDEMPOTENCY_KEY = "local-refund-001";
 
     @Mock
     private StripeClient stripeClient;
@@ -48,9 +51,12 @@ class StripeRefundServiceTest {
 
     private StripeRefundService stripeRefundService;
 
+    private UUID paymentRefundId;
+
     @BeforeEach
     void setUp() {
         stripeRefundService = new StripeRefundService(stripeClient);
+        paymentRefundId = UUID.randomUUID();
     }
 
     @ParameterizedTest
@@ -62,13 +68,16 @@ class StripeRefundServiceTest {
         when(refundService.create(any(RefundCreateParams.class), any(RequestOptions.class)))
                 .thenReturn(expectedRefund);
 
-        var refundResponse = stripeRefundService.createRefund(PAYMENT_INTENT_ID, REFUND_IDEMPOTENCY_KEY, reason);
+        var refundResponse = stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID, reason);
 
         verify(refundService).create(refundParamsCaptor.capture(), requestOptionsCaptor.capture());
         assertThat(refundParamsCaptor.getValue().getPaymentIntent()).isEqualTo(PAYMENT_INTENT_ID);
+        assertThat(refundParamsCaptor.getValue().getMetadata())
+                .asInstanceOf(MAP)
+                .containsEntry("paymentRefundId", paymentRefundId.toString());
         assertThat(refundParamsCaptor.getValue().getReason()).isEqualTo(reason);
         assertThat(refundParamsCaptor.getValue().getAmount()).isNull();
-        assertThat(requestOptionsCaptor.getValue().getIdempotencyKey()).isEqualTo("refund:" + REFUND_IDEMPOTENCY_KEY);
+        assertThat(requestOptionsCaptor.getValue().getIdempotencyKey()).isEqualTo("refund:" + paymentRefundId);
         assertThat(refundResponse).isSameAs(expectedRefund);
         assertThat(refundResponse.getStatus()).isEqualTo("pending");
     }
@@ -80,13 +89,16 @@ class StripeRefundServiceTest {
         when(refundService.create(any(RefundCreateParams.class), any(RequestOptions.class)))
                 .thenReturn(expectedRefund);
 
-        var refundResponse = stripeRefundService.createRefund(PAYMENT_INTENT_ID, REFUND_IDEMPOTENCY_KEY, null);
+        var refundResponse = stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID, null);
 
         verify(refundService).create(refundParamsCaptor.capture(), requestOptionsCaptor.capture());
         assertThat(refundParamsCaptor.getValue().getPaymentIntent()).isEqualTo(PAYMENT_INTENT_ID);
+        assertThat(refundParamsCaptor.getValue().getMetadata())
+                .asInstanceOf(MAP)
+                .containsEntry("paymentRefundId", paymentRefundId.toString());
         assertThat(refundParamsCaptor.getValue().getReason()).isNull();
         assertThat(refundParamsCaptor.getValue().getAmount()).isNull();
-        assertThat(requestOptionsCaptor.getValue().getIdempotencyKey()).isEqualTo("refund:" + REFUND_IDEMPOTENCY_KEY);
+        assertThat(requestOptionsCaptor.getValue().getIdempotencyKey()).isEqualTo("refund:" + paymentRefundId);
         assertThat(refundResponse).isSameAs(expectedRefund);
     }
 
@@ -97,13 +109,16 @@ class StripeRefundServiceTest {
         when(refundService.create(any(RefundCreateParams.class), any(RequestOptions.class)))
                 .thenReturn(expectedRefund);
 
-        var refundResponse = stripeRefundService.createRefund(PAYMENT_INTENT_ID, REFUND_IDEMPOTENCY_KEY);
+        var refundResponse = stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID);
 
         verify(refundService).create(refundParamsCaptor.capture(), requestOptionsCaptor.capture());
         assertThat(refundParamsCaptor.getValue().getPaymentIntent()).isEqualTo(PAYMENT_INTENT_ID);
+        assertThat(refundParamsCaptor.getValue().getMetadata())
+                .asInstanceOf(MAP)
+                .containsEntry("paymentRefundId", paymentRefundId.toString());
         assertThat(refundParamsCaptor.getValue().getReason()).isNull();
         assertThat(refundParamsCaptor.getValue().getAmount()).isNull();
-        assertThat(requestOptionsCaptor.getValue().getIdempotencyKey()).isEqualTo("refund:" + REFUND_IDEMPOTENCY_KEY);
+        assertThat(requestOptionsCaptor.getValue().getIdempotencyKey()).isEqualTo("refund:" + paymentRefundId);
         assertThat(refundResponse).isSameAs(expectedRefund);
     }
 
@@ -115,8 +130,8 @@ class StripeRefundServiceTest {
         when(refundService.create(any(RefundCreateParams.class), any(RequestOptions.class)))
                 .thenReturn(expectedRefund);
 
-        stripeRefundService.createRefund(PAYMENT_INTENT_ID, REFUND_IDEMPOTENCY_KEY, refundReason);
-        stripeRefundService.createRefund(PAYMENT_INTENT_ID, REFUND_IDEMPOTENCY_KEY, refundReason);
+        stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID, refundReason);
+        stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID, refundReason);
 
         verify(refundService, times(2)).create(refundParamsCaptor.capture(), requestOptionsCaptor.capture());
         assertThat(refundParamsCaptor.getAllValues()).extracting(RefundCreateParams::getPaymentIntent)
@@ -126,43 +141,42 @@ class StripeRefundServiceTest {
         assertThat(refundParamsCaptor.getAllValues()).extracting(RefundCreateParams::getAmount)
                 .containsOnlyNulls();
         assertThat(requestOptionsCaptor.getAllValues()).extracting(RequestOptions::getIdempotencyKey)
-                .containsExactly("refund:" + REFUND_IDEMPOTENCY_KEY, "refund:" + REFUND_IDEMPOTENCY_KEY);
+                .containsExactly("refund:" + paymentRefundId, "refund:" + paymentRefundId);
     }
 
     @Test
     void createRefund_WhenOperationsHaveDifferentKeys_ShouldSendDifferentProviderKeys() throws Exception {
-        String anotherRefundKey = "local-refund-002";
+        UUID anotherPaymentRefundId = UUID.randomUUID();
         var expectedRefund = createPendingRefund();
         mockRefundService();
         when(refundService.create(any(RefundCreateParams.class), any(RequestOptions.class)))
                 .thenReturn(expectedRefund);
 
-        stripeRefundService.createRefund(PAYMENT_INTENT_ID, REFUND_IDEMPOTENCY_KEY);
-        stripeRefundService.createRefund(PAYMENT_INTENT_ID, anotherRefundKey);
+        stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID);
+        stripeRefundService.createRefund(anotherPaymentRefundId, PAYMENT_INTENT_ID);
 
         verify(refundService, times(2)).create(any(RefundCreateParams.class), requestOptionsCaptor.capture());
-        assertThat(requestOptionsCaptor.getAllValues()).extracting(RequestOptions::getIdempotencyKey)
-                .containsExactly("refund:" + REFUND_IDEMPOTENCY_KEY, "refund:" + anotherRefundKey);
+        assertThat(requestOptionsCaptor.getAllValues())
+                .extracting(RequestOptions::getIdempotencyKey)
+                .containsExactly("refund:" + paymentRefundId, "refund:" + anotherPaymentRefundId);
     }
 
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = { " ", "\t\n" })
     void createRefund_WhenPaymentIntentIdIsMissing_ShouldRejectWithoutCallingStripe(String paymentIntentId) {
-        assertThatThrownBy(() -> stripeRefundService.createRefund(paymentIntentId, REFUND_IDEMPOTENCY_KEY))
+        assertThatThrownBy(() -> stripeRefundService.createRefund(paymentRefundId, paymentIntentId))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Payment intent ID is required.");
 
         verifyNoInteractions(stripeClient, stripeV1Services, refundService);
     }
 
-    @ParameterizedTest
-    @NullAndEmptySource
-    @ValueSource(strings = { " ", "\t\n" })
-    void createRefund_WhenIdempotencyKeyIsMissing_ShouldRejectWithoutCallingStripe(String idempotencyKey) {
-        assertThatThrownBy(() -> stripeRefundService.createRefund(PAYMENT_INTENT_ID, idempotencyKey))
+    @Test
+    void createRefund_WhenPaymentRefundIDIsNull_ShouldRejectWithoutCallingStripe() {
+        assertThatThrownBy(() -> stripeRefundService.createRefund(null, PAYMENT_INTENT_ID))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Idempotency key is required.");
+                .hasMessage("Payment refund is required.");
 
         verifyNoInteractions(stripeClient, stripeV1Services, refundService);
     }
@@ -174,7 +188,7 @@ class StripeRefundServiceTest {
         when(refundService.create(any(RefundCreateParams.class), any(RequestOptions.class)))
                 .thenThrow(stripeConnectionFailure);
 
-        assertThatThrownBy(() -> stripeRefundService.createRefund(PAYMENT_INTENT_ID, REFUND_IDEMPOTENCY_KEY))
+        assertThatThrownBy(() -> stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID))
                 .isSameAs(stripeConnectionFailure);
 
         verify(refundService).create(any(RefundCreateParams.class), any(RequestOptions.class));
@@ -188,7 +202,7 @@ class StripeRefundServiceTest {
         when(refundService.create(any(RefundCreateParams.class), any(RequestOptions.class)))
                 .thenThrow(stripeApiFailure);
 
-        assertThatThrownBy(() -> stripeRefundService.createRefund(PAYMENT_INTENT_ID, REFUND_IDEMPOTENCY_KEY))
+        assertThatThrownBy(() -> stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID))
                 .isSameAs(stripeApiFailure);
 
         verify(refundService).create(any(RefundCreateParams.class), any(RequestOptions.class));

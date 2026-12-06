@@ -49,9 +49,10 @@ import com.stripe.model.Refund;
 
 @ExtendWith(MockitoExtension.class)
 class PaymentRefundServiceTest {
-    private static final String PROVIDER_PAYMENT_REF = "pi_original";
+
     private static final String PROVIDER_REFUND_ID = "re_refund";
     private static final String FAILURE_REASON = "declined";
+    private static final String PROVIDER_PAYMENT_ID = "pi_payment";
 
     @Mock
     private StripeRefundService stripeRefundService;
@@ -80,15 +81,18 @@ class PaymentRefundServiceTest {
     }
 
     @ParameterizedTest
-    @CsvSource({ "pending,PENDING", "succeeded,SUCCEEDED", "failed,FAILED",
-            "requires_action,REQUIRES_ACTION", "canceled,CANCELLED" })
+    @CsvSource({ "pending,PENDING",
+            "succeeded,SUCCEEDED",
+            "failed,FAILED",
+            "requires_action,REQUIRES_ACTION",
+            "canceled,CANCELLED" })
     void initializeRefund_WhenStripeConfirmsResult_ShouldSaveReferenceAndReturnRefund(
             String stripeStatus, RefundStatus refundStatus) throws Exception {
         var paymentAttempt = createPayment(PaymentStatus.SUCCEEDED, PaymentProvider.STRIPE);
         var paymentRefund = createRefund(paymentAttempt);
         var stripeRefund = createStripeRefund(stripeStatus);
         mockNewRefund(paymentAttempt, paymentRefund);
-        when(stripeRefundService.createRefund(PROVIDER_PAYMENT_REF, refundId.toString())).thenReturn(stripeRefund);
+        when(stripeRefundService.createRefund(refundId, PROVIDER_PAYMENT_ID)).thenReturn(stripeRefund);
         when(paymentRefundRepository.findByIdForUpdate(refundId)).thenReturn(Optional.of(paymentRefund));
 
         var paymentRefundResponse = paymentRefundService.initializeRefund(orderId, paymentId);
@@ -104,7 +108,7 @@ class PaymentRefundServiceTest {
         refundOperations.verify(paymentAttemptRepository).findByIdForUpdate(paymentId);
         refundOperations.verify(paymentRefundRepository).findByIdempotencyKey(paymentAttempt.getIdempotencyKey());
         refundOperations.verify(paymentRefundRepository).save(any(PaymentRefundEntity.class));
-        refundOperations.verify(stripeRefundService).createRefund(PROVIDER_PAYMENT_REF, refundId.toString());
+        refundOperations.verify(stripeRefundService).createRefund(refundId, PROVIDER_PAYMENT_ID);
         refundOperations.verify(paymentRefundRepository).findByIdForUpdate(refundId);
         refundOperations.verify(paymentRefundRepository).save(paymentRefund);
     }
@@ -114,7 +118,7 @@ class PaymentRefundServiceTest {
         var paymentAttempt = createPayment(PaymentStatus.SUCCEEDED, PaymentProvider.STRIPE);
         var paymentRefund = createRefund(paymentAttempt);
         mockNewRefund(paymentAttempt, paymentRefund);
-        when(stripeRefundService.createRefund(PROVIDER_PAYMENT_REF, refundId.toString()))
+        when(stripeRefundService.createRefund(refundId, PROVIDER_PAYMENT_ID))
                 .thenReturn(createStripeRefund("failed"));
         when(paymentRefundRepository.findByIdForUpdate(refundId)).thenReturn(Optional.of(paymentRefund));
 
@@ -166,7 +170,8 @@ class PaymentRefundServiceTest {
         when(paymentAttemptRepository.findByIdForUpdate(paymentId)).thenReturn(Optional.of(paymentAttempt));
         UUID anotherOrderId = UUID.randomUUID();
 
-        Throwable refundFailure = catchThrowable(() -> paymentRefundService.initializeRefund(anotherOrderId, paymentId));
+        Throwable refundFailure = catchThrowable(
+                () -> paymentRefundService.initializeRefund(anotherOrderId, paymentId));
 
         assertThat(refundFailure).isInstanceOf(PaymentNotFoundException.class);
         verifyNoInteractions(paymentRefundRepository, stripeRefundService);
@@ -194,7 +199,7 @@ class PaymentRefundServiceTest {
     void initializeRefund_WhenExistingRefundBelongsToAnotherPayment_ShouldRejectWithoutEffects() {
         var paymentAttempt = createPayment(PaymentStatus.SUCCEEDED, PaymentProvider.STRIPE);
         var anotherPayment = PaymentAttemptEntity.builder().id(UUID.randomUUID()).orderId(orderId)
-                .provider(PaymentProvider.STRIPE).providerRef(PROVIDER_PAYMENT_REF)
+                .provider(PaymentProvider.STRIPE).providerRef(PROVIDER_PAYMENT_ID)
                 .status(PaymentStatus.SUCCEEDED).amount(new BigDecimal("246.00")).build();
         var paymentRefund = createRefund(anotherPayment);
         when(paymentAttemptRepository.findByIdForUpdate(paymentId)).thenReturn(Optional.of(paymentAttempt));
@@ -289,7 +294,7 @@ class PaymentRefundServiceTest {
         var paymentAttempt = createPayment(PaymentStatus.SUCCEEDED, PaymentProvider.STRIPE);
         var paymentRefund = createRefund(paymentAttempt);
         mockExistingRefund(paymentAttempt, paymentRefund);
-        when(stripeRefundService.createRefund(PROVIDER_PAYMENT_REF, refundId.toString()))
+        when(stripeRefundService.createRefund(refundId, PROVIDER_PAYMENT_ID))
                 .thenReturn(createStripeRefund("succeeded"));
         when(paymentRefundRepository.findByIdForUpdate(refundId)).thenReturn(Optional.of(paymentRefund));
         when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
@@ -299,7 +304,7 @@ class PaymentRefundServiceTest {
         assertThat(paymentRefundResponse.id()).isEqualTo(refundId);
         assertThat(paymentRefundResponse.status()).isEqualTo(RefundStatus.SUCCEEDED);
         verify(paymentRefundRepository).save(paymentRefund);
-        verify(stripeRefundService).createRefund(PROVIDER_PAYMENT_REF, refundId.toString());
+        verify(stripeRefundService).createRefund(refundId, PROVIDER_PAYMENT_ID);
     }
 
     @Test
@@ -308,7 +313,7 @@ class PaymentRefundServiceTest {
         var paymentRefund = createRefund(paymentAttempt);
         var stripeFailure = new ApiConnectionException("Stripe did not respond.");
         mockNewRefund(paymentAttempt, paymentRefund);
-        when(stripeRefundService.createRefund(PROVIDER_PAYMENT_REF, refundId.toString())).thenThrow(stripeFailure);
+        when(stripeRefundService.createRefund(refundId, PROVIDER_PAYMENT_ID)).thenThrow(stripeFailure);
 
         Throwable refundFailure = catchThrowable(() -> paymentRefundService.initializeRefund(orderId, paymentId));
 
@@ -324,7 +329,7 @@ class PaymentRefundServiceTest {
         var paymentAttempt = createPayment(PaymentStatus.SUCCEEDED, PaymentProvider.STRIPE);
         var paymentRefund = createRefund(paymentAttempt);
         mockNewRefund(paymentAttempt, paymentRefund);
-        when(stripeRefundService.createRefund(PROVIDER_PAYMENT_REF, refundId.toString()))
+        when(stripeRefundService.createRefund(refundId, PROVIDER_PAYMENT_ID))
                 .thenReturn(createStripeRefund("unknown_status"));
 
         Throwable refundFailure = catchThrowable(() -> paymentRefundService.initializeRefund(orderId, paymentId));
@@ -339,7 +344,7 @@ class PaymentRefundServiceTest {
         var paymentAttempt = createPayment(PaymentStatus.SUCCEEDED, PaymentProvider.STRIPE);
         var paymentRefund = createRefund(paymentAttempt);
         mockNewRefund(paymentAttempt, paymentRefund);
-        when(stripeRefundService.createRefund(PROVIDER_PAYMENT_REF, refundId.toString()))
+        when(stripeRefundService.createRefund(refundId, PROVIDER_PAYMENT_ID))
                 .thenReturn(createStripeRefund("succeeded"));
         when(paymentRefundRepository.findByIdForUpdate(refundId)).thenReturn(Optional.empty());
 
@@ -371,7 +376,7 @@ class PaymentRefundServiceTest {
         var paymentRefund = createRefund(paymentAttempt);
         var refundCaptor = ArgumentCaptor.forClass(PaymentRefundEntity.class);
         mockNewRefund(paymentAttempt, paymentRefund);
-        when(stripeRefundService.createRefund(PROVIDER_PAYMENT_REF, refundId.toString()))
+        when(stripeRefundService.createRefund(refundId, PROVIDER_PAYMENT_ID))
                 .thenReturn(createStripeRefund("succeeded"));
         when(paymentRefundRepository.findByIdForUpdate(refundId)).thenReturn(Optional.of(paymentRefund));
 
@@ -381,7 +386,7 @@ class PaymentRefundServiceTest {
         var preparedRefund = refundCaptor.getAllValues().getFirst();
         assertThat(preparedRefund.getPaymentAttempt()).isSameAs(paymentAttempt);
         assertThat(preparedRefund.getIdempotencyKey()).isEqualTo(paymentAttempt.getIdempotencyKey());
-        assertThat(preparedRefund.getProviderPaymentRef()).isEqualTo(PROVIDER_PAYMENT_REF);
+        assertThat(preparedRefund.getProviderPaymentRef()).isEqualTo(PROVIDER_PAYMENT_ID);
         assertThat(preparedRefund.getAmount()).isEqualByComparingTo("246.00");
         assertThat(preparedRefund.getCurrency()).isEqualTo(Currency.MXN);
         assertThat(preparedRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
@@ -392,7 +397,7 @@ class PaymentRefundServiceTest {
         var paymentAttempt = createPayment(PaymentStatus.SUCCEEDED, PaymentProvider.STRIPE);
         var separatelyLoadedPayment = PaymentAttemptEntity.builder()
                 .id(UUID.fromString(paymentId.toString())).orderId(orderId)
-                .provider(PaymentProvider.STRIPE).providerRef(PROVIDER_PAYMENT_REF)
+                .provider(PaymentProvider.STRIPE).providerRef(PROVIDER_PAYMENT_ID)
                 .status(PaymentStatus.SUCCEEDED).amount(new BigDecimal("246.00"))
                 .idempotencyKey(paymentAttempt.getIdempotencyKey()).build();
         var paymentRefund = createRefund(separatelyLoadedPayment);
@@ -416,7 +421,7 @@ class PaymentRefundServiceTest {
         var freshlyLoadedRefund = createRefund(paymentAttempt);
         freshlyLoadedRefund.markAsPending(PROVIDER_REFUND_ID);
         mockExistingRefund(paymentAttempt, preparedRefund);
-        when(stripeRefundService.createRefund(PROVIDER_PAYMENT_REF, refundId.toString()))
+        when(stripeRefundService.createRefund(refundId, PROVIDER_PAYMENT_ID))
                 .thenReturn(createStripeRefund("succeeded"));
         when(paymentRefundRepository.findByIdForUpdate(refundId)).thenReturn(Optional.of(freshlyLoadedRefund));
         when(paymentRefundRepository.save(freshlyLoadedRefund)).thenReturn(freshlyLoadedRefund);
@@ -431,7 +436,8 @@ class PaymentRefundServiceTest {
 
     private void mockNewRefund(PaymentAttemptEntity paymentAttempt, PaymentRefundEntity paymentRefund) {
         when(paymentAttemptRepository.findByIdForUpdate(paymentId)).thenReturn(Optional.of(paymentAttempt));
-        when(paymentRefundRepository.findByIdempotencyKey(paymentAttempt.getIdempotencyKey())).thenReturn(Optional.empty());
+        when(paymentRefundRepository.findByIdempotencyKey(paymentAttempt.getIdempotencyKey()))
+                .thenReturn(Optional.empty());
         when(paymentRefundRepository.save(any(PaymentRefundEntity.class))).thenReturn(paymentRefund);
     }
 
@@ -442,14 +448,24 @@ class PaymentRefundServiceTest {
     }
 
     private PaymentAttemptEntity createPayment(PaymentStatus paymentStatus, PaymentProvider paymentProvider) {
-        return PaymentAttemptEntity.builder().id(paymentId).orderId(orderId)
-                .status(paymentStatus).provider(paymentProvider).providerRef(PROVIDER_PAYMENT_REF)
-                .idempotencyKey("payment-key").amount(new BigDecimal("246.00")).currency(Currency.MXN).build();
+        return PaymentAttemptEntity.builder()
+                .id(paymentId)
+                .orderId(orderId)
+                .status(paymentStatus)
+                .provider(paymentProvider)
+                .providerRef(PROVIDER_PAYMENT_ID)
+                .idempotencyKey("payment-key")
+                .amount(new BigDecimal("246.00"))
+                .currency(Currency.MXN)
+                .build();
     }
 
     private PaymentRefundEntity createRefund(PaymentAttemptEntity paymentAttempt) {
-        return PaymentRefundEntity.builder().id(refundId).paymentAttempt(paymentAttempt)
-                .idempotencyKey(paymentAttempt.getIdempotencyKey()).build();
+        return PaymentRefundEntity.builder()
+                .id(refundId)
+                .paymentAttempt(paymentAttempt)
+                .idempotencyKey(paymentAttempt.getIdempotencyKey())
+                .build();
     }
 
     private Refund createStripeRefund(String stripeStatus) {

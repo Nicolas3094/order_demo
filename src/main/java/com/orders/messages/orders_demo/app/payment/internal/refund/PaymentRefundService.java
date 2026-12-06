@@ -37,7 +37,8 @@ public class PaymentRefundService {
     /** Creates the coordinator with its provider, repositories and transaction template. */
     public PaymentRefundService(StripeRefundService stripeRefundService,
             PaymentAttemptRepository paymentAttemptRepository,
-            PaymentRefundRepository paymentRefundRepository, TransactionTemplate transactionTemplate) {
+            PaymentRefundRepository paymentRefundRepository,
+            TransactionTemplate transactionTemplate) {
         this.stripeRefundService = stripeRefundService;
         this.paymentAttemptRepository = paymentAttemptRepository;
         this.paymentRefundRepository = paymentRefundRepository;
@@ -49,14 +50,14 @@ public class PaymentRefundService {
      * Only refunds in {@code CREATED} are submitted to Stripe. Other states return
      * their stored result without another provider request.
      *
-     * @param orderId order associated with the payment
+     * @param orderId   order associated with the payment
      * @param paymentId original payment to refund
      * @return the stored refund details after preparation or provider confirmation
-     * @throws PaymentNotFoundException if the payment is missing or belongs to another order
+     * @throws PaymentNotFoundException     if the payment is missing or belongs to another order
      * @throws InvalidPaymentStateException if the payment cannot be refunded
-     * @throws PaymentProviderException if the Stripe request fails; the local refund
-     *         remains available for a retry, since the remote result may be unknown
-     * @throws IllegalStateException if called within an active database transaction
+     * @throws PaymentProviderException     if the Stripe request fails; the local refund
+     *                                      remains available for a retry, since the remote result may be unknown
+     * @throws IllegalStateException        if called within an active database transaction
      */
     public PaymentRefundResponse initializeRefund(UUID orderId, UUID paymentId) {
 
@@ -64,11 +65,11 @@ public class PaymentRefundService {
             throw new IllegalStateException("Refund coordination must run outside a database transaction.");
         }
 
-        var validatedPayment = recoverRefundPayment(orderId, paymentId);
+        var validatedRefund = recoverRefundPayment(orderId, paymentId);
 
-        return switch (validatedPayment.getStatus()) {
-            case CREATED -> handleWithStripe(validatedPayment);
-            default -> PaymentRefundMapper.toResponse(validatedPayment);
+        return switch (validatedRefund.getStatus()) {
+            case CREATED -> handleWithStripe(validatedRefund);
+            default -> PaymentRefundMapper.toResponse(validatedRefund);
         };
     }
 
@@ -77,35 +78,36 @@ public class PaymentRefundService {
      * idempotency key, then saves the returned reference and status.
      * An unsupported provider status is rejected without marking the refund as failed.
      */
-    private PaymentRefundResponse handleWithStripe(PaymentRefundEntity validatedPayment) {
+    private PaymentRefundResponse handleWithStripe(PaymentRefundEntity validatedRefund) {
 
-        if (PaymentProvider.STRIPE != validatedPayment.getProvider()) {
+        if (PaymentProvider.STRIPE != validatedRefund.getProvider()) {
             throw new InvalidPaymentStateException("Refund is not handled by Stripe.");
         }
 
         try {
             var response = stripeRefundService.createRefund(
-                    validatedPayment.getProviderPaymentRef(), validatedPayment.getId().toString());
+                    validatedRefund.getId(),
+                    validatedRefund.getProviderPaymentRef());
 
             return switch (StripeRefundStatus.fromName(response.getStatus())) {
                 case PENDING ->
-                    changeRefundStatus(validatedPayment.getId(), (payment) -> payment.markAsPending(response.getId()));
+                    changeRefundStatus(validatedRefund.getId(), (payment) -> payment.markAsPending(response.getId()));
 
                 case SUCCEEDED ->
-                    changeRefundStatus(validatedPayment.getId(),
+                    changeRefundStatus(validatedRefund.getId(),
                             (payment) -> payment.markAsSucceeded(response.getId()));
 
                 case FAILED -> changeRefundStatus(
-                        validatedPayment.getId(),
+                        validatedRefund.getId(),
                         (payment) -> payment.markAsFailed(response.getId(), response.getFailureReason()));
 
                 case REQUIRES_ACTION ->
                     changeRefundStatus(
-                            validatedPayment.getId(),
+                            validatedRefund.getId(),
                             (payment) -> payment.markAsRequiresAction(response.getId()));
 
                 case CANCELED ->
-                    changeRefundStatus(validatedPayment.getId(),
+                    changeRefundStatus(validatedRefund.getId(),
                             (payment) -> payment.markAsCancelled(response.getId()));
 
                 default -> throw new IllegalStateException("Unknown Stripe refund status.");
