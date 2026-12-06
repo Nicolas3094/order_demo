@@ -115,7 +115,7 @@ public class StripePaymentProviderGateway implements PaymentProviderGateway {
                     && matchesExpectedPayment(paymentLookup, paymentIntent.getAmount(), paymentIntent.getCurrency())
                     && asyncFailureLookup.hasConfirmedAsyncFailure(checkoutSession.getId(), paymentIntentId)) {
                 return new PaymentProviderResult(PaymentProviderOutcome.FAILED, null,
-                        StripeAsyncPaymentFailure.CODE, StripeAsyncPaymentFailure.MESSAGE);
+                        StripeConstants.CHECKOUT_ASYNC_FAILED_CODE, StripeConstants.CHECKOUT_ASYNC_FAILED_MESSAGE);
             }
             return switch (paymentIntent.getStatus()) {
                 case "processing",

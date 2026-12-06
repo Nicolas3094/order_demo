@@ -54,7 +54,8 @@ class StripeAsyncPaymentFailureLookupTest {
     @Test
     void hasConfirmedAsyncFailure_WhenMatchingEventExists_ShouldConfirmFailureWithTypeFilter() throws Exception {
         var failureEvent = failedEvent("evt_match", CHECKOUT_ID, INTENT_ID);
-        var expectedParams = EventListParams.builder().setType(StripeAsyncPaymentFailure.EVENT_TYPE).setLimit(100L).build();
+        var expectedParams = EventListParams.builder().setType(StripeConstants.CHECKOUT_ASYNC_EVENT_FAILED)
+                .setLimit(100L).build();
         when(eventService.list(any(EventListParams.class))).thenReturn(eventPage(List.of(failureEvent), false));
 
         boolean failureConfirmed = asyncFailureLookup.hasConfirmedAsyncFailure(CHECKOUT_ID, INTENT_ID);
@@ -149,9 +150,10 @@ class StripeAsyncPaymentFailureLookupTest {
         assertThat(failureConfirmed).isTrue();
         var requestOrder = inOrder(eventService);
         requestOrder.verify(eventService).list(EventListParams.builder()
-                .setType(StripeAsyncPaymentFailure.EVENT_TYPE).setLimit(100L).build());
+                .setType(StripeConstants.CHECKOUT_ASYNC_EVENT_FAILED).setLimit(100L).build());
         requestOrder.verify(eventService).list(EventListParams.builder()
-                .setType(StripeAsyncPaymentFailure.EVENT_TYPE).setLimit(100L).setStartingAfter("evt_first_page").build());
+                .setType(StripeConstants.CHECKOUT_ASYNC_EVENT_FAILED).setLimit(100L).setStartingAfter("evt_first_page")
+                .build());
     }
 
     @Test
@@ -161,7 +163,8 @@ class StripeAsyncPaymentFailureLookupTest {
         var thirdPage = eventPage(List.of(failedEvent("evt_3", "cs_another", INTENT_ID)), true);
         var fourthPage = eventPage(List.of(failedEvent("evt_4", "cs_another", INTENT_ID)), true);
         var fifthPage = eventPage(List.of(failedEvent("evt_5", "cs_another", INTENT_ID)), true);
-        when(eventService.list(any(EventListParams.class))).thenReturn(firstPage, secondPage, thirdPage, fourthPage, fifthPage);
+        when(eventService.list(any(EventListParams.class))).thenReturn(firstPage, secondPage, thirdPage, fourthPage,
+                fifthPage);
 
         boolean failureConfirmed = asyncFailureLookup.hasConfirmedAsyncFailure(CHECKOUT_ID, INTENT_ID);
 
@@ -174,7 +177,8 @@ class StripeAsyncPaymentFailureLookupTest {
         var connectionFailure = new ApiConnectionException("Event API unavailable.");
         when(eventService.list(any(EventListParams.class))).thenThrow(connectionFailure);
 
-        Throwable lookupFailure = catchThrowable(() -> asyncFailureLookup.hasConfirmedAsyncFailure(CHECKOUT_ID, INTENT_ID));
+        Throwable lookupFailure = catchThrowable(
+                () -> asyncFailureLookup.hasConfirmedAsyncFailure(CHECKOUT_ID, INTENT_ID));
 
         assertThat(lookupFailure).isSameAs(connectionFailure);
     }

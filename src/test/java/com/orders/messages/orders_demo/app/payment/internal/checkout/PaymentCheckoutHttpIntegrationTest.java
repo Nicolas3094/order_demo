@@ -62,7 +62,7 @@ import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeAsyncPaymentFailure;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeConstants;
 import com.orders.messages.orders_demo.app.payment.internal.reconciliation.PaymentReconciliationJob;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
@@ -368,8 +368,8 @@ class PaymentCheckoutHttpIntegrationTest extends PostgresContainer {
         webhookResult.andExpect(status().isOk());
         assertCheckoutState(paymentId, PaymentStatus.FAILED, OrderStatus.PENDING_PAYMENT, 5L);
         var failedPayment = paymentAttemptRepository.findById(paymentId).orElseThrow();
-        assertThat(failedPayment.getFailureCode()).isEqualTo(StripeAsyncPaymentFailure.CODE);
-        assertThat(failedPayment.getFailureMessage()).isEqualTo(StripeAsyncPaymentFailure.MESSAGE);
+        assertThat(failedPayment.getFailureCode()).isEqualTo(StripeConstants.CHECKOUT_ASYNC_FAILED_CODE);
+        assertThat(failedPayment.getFailureMessage()).isEqualTo(StripeConstants.CHECKOUT_ASYNC_FAILED_MESSAGE);
         assertThat(stripeHttpStub.receivedRequests()).isEmpty();
     }
 

@@ -24,7 +24,6 @@ import com.stripe.model.PaymentIntent;
 import com.stripe.model.Refund;
 import com.stripe.model.checkout.Session;
 import com.stripe.net.Webhook;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeAsyncPaymentFailure;
 
 /**
  * Checks Stripe webhook signatures and routes supported events to payment or refund handlers.
@@ -67,10 +66,16 @@ public class StripeWebhookService {
         Event event = obtainValidatedEvent(payload, sigHeader);
 
         switch (event.getType()) {
-            case "payment_intent.succeeded" -> handleOnSuccess(event);
-            case "checkout.session.expired" -> handleOnExpire(event);
-            case StripeAsyncPaymentFailure.EVENT_TYPE -> handleOnFailure(event);
-            case StripeConstants.EVENT_CREATED, StripeConstants.EVENT_UPDATED, StripeConstants.EVENT_FAILED ->
+
+            case StripeConstants.PAYMENT_INTENT_EVENT_SUCCEEDED -> handleOnSuccess(event);
+
+            case StripeConstants.CHECKOUT_SESSION_EVENT_EXPIRED -> handleOnExpire(event);
+
+            case StripeConstants.CHECKOUT_ASYNC_EVENT_FAILED -> handleOnFailure(event);
+
+            case StripeConstants.REFUND_EVENT_CREATED,
+                    StripeConstants.REFUND_EVENT_UPDATED,
+                    StripeConstants.REFUND_EVENT_FAILED ->
                 handleRefund(event);
             default -> {
             }
@@ -111,8 +116,8 @@ public class StripeWebhookService {
         paymentAttemptTransitionService.markAsFailed(
                 persistedPayment.getOrderId(),
                 persistedPayment.getId(),
-                StripeAsyncPaymentFailure.CODE,
-                StripeAsyncPaymentFailure.MESSAGE);
+                StripeConstants.CHECKOUT_ASYNC_FAILED_CODE,
+                StripeConstants.CHECKOUT_ASYNC_FAILED_MESSAGE);
     }
 
     /**

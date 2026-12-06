@@ -25,7 +25,7 @@ public class StripeAsyncPaymentFailureLookup {
      * Reads at most five pages of 100 events. Stripe only keeps recent events, so a missing
      * match does not prove that the payment succeeded or failed. The caller must keep its reservation.
      *
-     * @param checkoutId stored checkout session ID
+     * @param checkoutId      stored checkout session ID
      * @param paymentIntentId intent linked to that session
      * @return true only when a matching, readable failure event is found
      * @throws StripeException if the event API cannot be queried
@@ -34,7 +34,7 @@ public class StripeAsyncPaymentFailureLookup {
         String afterEventId = null;
         for (int pageNumber = 0; pageNumber < MAX_EVENT_PAGES; pageNumber++) {
             var eventListParams = EventListParams.builder()
-                    .setType(StripeAsyncPaymentFailure.EVENT_TYPE)
+                    .setType(StripeConstants.CHECKOUT_ASYNC_EVENT_FAILED)
                     .setLimit(EVENTS_PER_PAGE)
                     .setStartingAfter(afterEventId)
                     .build();
@@ -60,7 +60,7 @@ public class StripeAsyncPaymentFailureLookup {
     }
 
     private boolean matchesFailedCheckout(Event event, String checkoutId, String paymentIntentId) {
-        if (event == null || !StripeAsyncPaymentFailure.EVENT_TYPE.equals(event.getType())) {
+        if (event == null || !StripeConstants.CHECKOUT_ASYNC_EVENT_FAILED.equals(event.getType())) {
             return false;
         }
         return event.getDataObjectDeserializer().getObject()
