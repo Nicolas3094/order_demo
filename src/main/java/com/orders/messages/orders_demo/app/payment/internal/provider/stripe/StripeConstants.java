@@ -9,7 +9,7 @@ public final class StripeConstants {
 
     public static final String PAYMENT_INTENT_EVENT_SUCCEEDED = "payment_intent.succeeded";
 
-    public static final String PAYMENT_INTENT_EVENT_SUCCEEDED = "checkout.session.expired";
+    public static final String CHECKOUT_SESSION_EVENT_EXPIRED = "checkout.session.expired";
 
     public static final String REFUND_EVENT_CREATED = "refund.created";
     public static final String REFUND_EVENT_UPDATED = "refund.updated";
