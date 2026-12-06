@@ -1,0 +1,19 @@
+{
+  "id": "evt_test_refund",
+  "object": "event",
+  "api_version": "SDK_API_VERSION",
+  "type": "refund.created",
+  "data": {
+    "object": {
+      "id": "re_test_refund",
+      "object": "refund",
+      "payment_intent": "pi_test_success",
+      "status": "pending",
+      "amount": 24600,
+      "currency": "mxn",
+      "metadata": {
+        "paymentRefundId": "550e8400-e29b-41d4-a716-446655440000"
+      }
+    }
+  }
+}

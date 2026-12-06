@@ -63,6 +63,17 @@ public final class StripeWebhookFixtures {
         return webhookEvent;
     }
 
+    /** Returns a fresh refund event with the requested type and local refund ID. */
+    public static ObjectNode refundEvent(UUID paymentRefundId, String eventType) throws IOException {
+        String payload = readWebhookPayload("refund-created.json");
+        ObjectNode webhookEvent = (ObjectNode) OBJECT_MAPPER.readTree(payload);
+        webhookEvent.put("api_version", Stripe.API_VERSION);
+        webhookEvent.put("type", eventType);
+        ObjectNode metadata = (ObjectNode) webhookEvent.at("/data/object/metadata");
+        metadata.put("paymentRefundId", paymentRefundId.toString());
+        return webhookEvent;
+    }
+
     public static String signPayload(String payload, String webhookSecret) throws GeneralSecurityException {
         return signPayload(payload, webhookSecret, Instant.now().getEpochSecond());
     }

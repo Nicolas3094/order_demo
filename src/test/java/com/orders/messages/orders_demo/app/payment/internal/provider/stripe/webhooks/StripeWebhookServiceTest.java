@@ -3,6 +3,7 @@ package com.orders.messages.orders_demo.app.payment.internal.provider.stripe.web
 import static com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookFixtures.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.math.BigDecimal;
@@ -32,6 +33,7 @@ import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNo
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeAmountConverter;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeProperties;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
+import com.orders.messages.orders_demo.app.payment.internal.refund.PaymentRefundTransitionService;
 
 @ExtendWith(MockitoExtension.class)
 class StripeWebhookServiceTest {
@@ -48,6 +50,9 @@ class StripeWebhookServiceTest {
     private PaymentAttemptTransitionService paymentAttemptTransitionService;
     @Mock
     private StripeAmountConverter stripeAmountConverter;
+
+    @Mock
+    private PaymentRefundTransitionService paymentRefundTransitionService;
 
     @InjectMocks
     private StripeWebhookService stripeWebhookService;
@@ -655,6 +660,127 @@ class StripeWebhookServiceTest {
 
     private ObjectNode paymentIntentData(ObjectNode webhookEvent) {
         return (ObjectNode) webhookEvent.at("/data/object");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "refund.created", "refund.updated", "refund.failed" })
+    void handleWebhookEvent_WhenRefundMetadataObjectIsAbsent_ShouldRejectWithoutEffects(String eventType)
+            throws Exception {
+        var webhookEvent = refundEvent(UUID.randomUUID(), eventType);
+        ObjectNode stripeRefund = (ObjectNode) webhookEvent.at("/data/object");
+        stripeRefund.remove("metadata");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Webhook metadata must exists.");
+        verifyNoInteractions(paymentRefundTransitionService, paymentAttemptRepository, paymentAttemptTransitionService,
+                stripeAmountConverter);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "refund.created", "refund.updated", "refund.failed" })
+    void handleWebhookEvent_WhenRefundMetadataObjectIsNull_ShouldRejectWithoutEffects(String eventType)
+            throws Exception {
+        var webhookEvent = refundEvent(UUID.randomUUID(), eventType);
+        ObjectNode stripeRefund = (ObjectNode) webhookEvent.at("/data/object");
+        stripeRefund.putNull("metadata");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Webhook metadata must exists.");
+        verifyNoInteractions(paymentRefundTransitionService, paymentAttemptRepository, paymentAttemptTransitionService,
+                stripeAmountConverter);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "refund.created", "refund.updated", "refund.failed" })
+    void handleWebhookEvent_WhenRefundMetadataKeyIsAbsent_ShouldRejectWithoutEffects(String eventType)
+            throws Exception {
+        var webhookEvent = refundEvent(UUID.randomUUID(), eventType);
+        ObjectNode metadata = (ObjectNode) webhookEvent.at("/data/object/metadata");
+        metadata.remove("paymentRefundId");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Webhook metadata must contain a 'paymentRefundId'.");
+        verifyNoInteractions(paymentRefundTransitionService, paymentAttemptRepository, paymentAttemptTransitionService,
+                stripeAmountConverter);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = { " ", "\t\n" })
+    void handleWebhookEvent_WhenRefundMetadataValueIsMissingOrBlank_ShouldRejectWithoutEffects(String paymentRefundId)
+            throws Exception {
+        var webhookEvent = refundEvent(UUID.randomUUID(), "refund.created");
+        ObjectNode metadata = (ObjectNode) webhookEvent.at("/data/object/metadata");
+        metadata.put("paymentRefundId", paymentRefundId);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Webhook metadata must contain a 'paymentRefundId'.");
+        verifyNoInteractions(paymentRefundTransitionService, paymentAttemptRepository, paymentAttemptTransitionService,
+                stripeAmountConverter);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "not-a-uuid", "re_test_refund", "550e8400-e29b-41d4-a716-44665544000z" })
+    void handleWebhookEvent_WhenRefundMetadataUuidIsInvalid_ShouldRejectAndPreserveCause(String paymentRefundId)
+            throws Exception {
+        var webhookEvent = refundEvent(UUID.randomUUID(), "refund.created");
+        ObjectNode metadata = (ObjectNode) webhookEvent.at("/data/object/metadata");
+        metadata.put("paymentRefundId", paymentRefundId);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Webhook 'paymentRefundId' must be a valid UUID.")
+                .hasCauseInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(paymentRefundTransitionService, paymentAttemptRepository, paymentAttemptTransitionService,
+                stripeAmountConverter);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "refund.created", "refund.updated", "refund.failed" })
+    void handleWebhookEvent_WhenRefundMetadataUuidIsValid_ShouldDelegateWithLocalRefundId(String eventType)
+            throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var webhookEvent = refundEvent(paymentRefundId, eventType);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
+
+        verify(paymentRefundTransitionService).transitionRefundState(
+                argThat(stripeRefund -> "re_test_refund".equals(stripeRefund.getId())
+                        && stripeRefund.getMetadata().get("paymentRefundId").equals(paymentRefundId.toString())),
+                eq(paymentRefundId));
+        verifyNoInteractions(paymentAttemptRepository, paymentAttemptTransitionService, stripeAmountConverter);
     }
 
     private PaymentAttemptEntity createPaymentAttempt(UUID paymentId, UUID orderId, PaymentProvider provider) {

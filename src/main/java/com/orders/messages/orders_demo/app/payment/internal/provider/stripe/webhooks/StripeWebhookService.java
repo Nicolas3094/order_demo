@@ -4,6 +4,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
@@ -77,6 +78,7 @@ public class StripeWebhookService {
                     StripeConstants.REFUND_EVENT_UPDATED,
                     StripeConstants.REFUND_EVENT_FAILED ->
                 handleRefund(event);
+
             default -> {
             }
         }
@@ -88,12 +90,27 @@ public class StripeWebhookService {
      * The event name describes what happened; the refund object's status determines
      * which state is applied locally.
      *
-     * @param event signed event containing a Stripe refund
+     * @param event signed event containing a Stripe refund.
+     * @throws InvalidWebhookPayloadException if webhook payload is invalid.
      */
     private void handleRefund(Event event) {
         var refund = extractStripeObjectFromEvent(event, Refund.class);
 
-        UUID paymentRefundId = UUID.fromString(refund.getMetadata().get("paymentRefundId"));
+        if (refund.getMetadata() == null) {
+            throw new InvalidWebhookPayloadException("Webhook metadata must exists.");
+        }
+
+        if (!StringUtils.hasText(refund.getMetadata().get("paymentRefundId"))) {
+            throw new InvalidWebhookPayloadException("Webhook metadata must contain a 'paymentRefundId'.");
+        }
+
+        UUID paymentRefundId;
+
+        try {
+            paymentRefundId = UUID.fromString(refund.getMetadata().get("paymentRefundId"));
+        } catch (IllegalArgumentException e) {
+            throw new InvalidWebhookPayloadException("Webhook 'paymentRefundId' must be a valid UUID.", e);
+        }
 
         paymentRefundTransitionService.transitionRefundState(refund, paymentRefundId);
 
@@ -234,7 +251,7 @@ public class StripeWebhookService {
         T result;
 
         if (!(type.isInstance(intent))) {
-            throw new IllegalStateException("Expected a " + type.getName() + " for " + event.getType() + ".");
+            throw new IllegalStateException("Expected a " + type.getSimpleName() + " for " + event.getType() + ".");
         }
         result = type.cast(intent);
 
