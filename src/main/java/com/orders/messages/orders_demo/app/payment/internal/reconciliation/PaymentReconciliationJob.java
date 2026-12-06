@@ -79,7 +79,8 @@ public class PaymentReconciliationJob {
      *                                        100
      * @throws IllegalArgumentException if the timeout or batch size is zero or negative
      */
-    public PaymentReconciliationJob(PaymentAttemptRepository paymentRepository,
+    public PaymentReconciliationJob(
+            PaymentAttemptRepository paymentRepository,
             PaymentAttemptTransitionService paymentAttemptTransitionService,
             ObjectProvider<PaymentProviderGateway> providerGateway,
             PlatformTransactionManager transactionManager,
@@ -87,12 +88,15 @@ public class PaymentReconciliationJob {
             PaymentCheckoutRecoveryService checkoutRecoveryService,
             @Value("${payments.reconciliation.processing-timeout:PT15M}") Duration processingTimeout,
             @Value("${payments.reconciliation.batch-size:100}") int batchSize) {
+
         if (processingTimeout.isNegative() || processingTimeout.isZero()) {
             throw new IllegalArgumentException("Payment processing timeout must be positive.");
         }
+
         if (batchSize < 1) {
             throw new IllegalArgumentException("Payment reconciliation batch size must be positive.");
         }
+
         this.paymentRepository = paymentRepository;
         this.paymentAttemptTransitionService = paymentAttemptTransitionService;
         this.providerGateway = providerGateway;
@@ -147,14 +151,14 @@ public class PaymentReconciliationJob {
         }
 
         Instant deadline = clock.instant().minus(processingTimeout);
-        UUID pointerId = null;
+        UUID cursor = null;
         List<UUID> outdatedPaymentsList;
 
         do {
             outdatedPaymentsList = paymentRepository.findProcessingPaymentIdsDueForReconciliation(
                     PaymentStatus.PROCESSING,
                     deadline,
-                    pointerId,
+                    cursor,
                     PageRequest.of(0, batchSize));
 
             for (UUID outDatedPaymentId : outdatedPaymentsList) {
@@ -167,8 +171,9 @@ public class PaymentReconciliationJob {
             }
 
             if (!outdatedPaymentsList.isEmpty()) {
-                pointerId = outdatedPaymentsList.getLast();
+                cursor = outdatedPaymentsList.getLast();
             }
+
         } while (!outdatedPaymentsList.isEmpty());
     }
 
@@ -224,6 +229,7 @@ public class PaymentReconciliationJob {
                 paymentSnapshot.getProviderRef(),
                 paymentSnapshot.getAmount(),
                 paymentSnapshot.getCurrency());
+
         PaymentProviderResult providerResult = gateway.lookupPayment(paymentLookup);
 
         if (!hasConfirmedOutcome(providerResult)) {
