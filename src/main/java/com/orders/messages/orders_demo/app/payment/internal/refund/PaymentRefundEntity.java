@@ -186,11 +186,14 @@ public class PaymentRefundEntity {
     private PaymentRefundEntity(Builder builder) {
         PaymentAttemptEntity payment = Objects.requireNonNull(builder.paymentAttempt, "Payment attempt is required.");
         Objects.requireNonNull(payment.getId(), "Payment attempt must be persisted before creating a refund.");
+
         if (payment.getStatus() != PaymentStatus.SUCCEEDED) {
             throw new InvalidPaymentStateException("Only succeeded payments can be refunded.");
         }
-        PaymentProvider paymentProvider = Objects.requireNonNull(payment.getProvider(),
-                "Payment provider is required.");
+
+        PaymentProvider paymentProvider = Objects.requireNonNull(
+                payment.getProvider(), "Payment provider is required.");
+
         if (paymentProvider == PaymentProvider.NONE) {
             throw new InvalidPaymentStateException("A payment without a provider cannot be refunded.");
         }
