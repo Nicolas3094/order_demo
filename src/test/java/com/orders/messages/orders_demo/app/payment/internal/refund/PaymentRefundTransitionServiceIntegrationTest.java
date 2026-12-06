@@ -72,19 +72,34 @@ class PaymentRefundTransitionServiceIntegrationTest extends PostgresContainer {
         transactionTemplate.executeWithoutResult(transactionStatus -> {
             customerId = customerRepository.saveAndFlush(
                     new CustomerEntity(UUID.randomUUID() + "@example.com", "Refund payload customer")).getId();
-            var order = OrderEntity.builder().customerId(customerId).currency(Currency.MXN)
-                    .addItem(OrderItemEntity.builder().sku("REFUND-PAYLOAD").description("Refund payload item")
-                            .quantity(2L).unitPrice(new BigDecimal("123.00")).build()).build();
+            var order = OrderEntity.builder()
+                    .customerId(customerId)
+                    .currency(Currency.MXN)
+                    .addItem(OrderItemEntity.builder()
+                            .sku("REFUND-PAYLOAD")
+                            .description("Refund payload item")
+                            .quantity(2L)
+                            .unitPrice(new BigDecimal("123.00"))
+                            .build())
+                    .build();
             order.paymentInProgress();
             order.markAsPaid();
             orderId = orderRepository.saveAndFlush(order).getId();
-            var paymentAttempt = paymentAttemptRepository.saveAndFlush(PaymentAttemptEntity.builder()
-                    .orderId(orderId).provider(PaymentProvider.STRIPE).providerRef(PAYMENT_INTENT_ID)
-                    .idempotencyKey(UUID.randomUUID().toString()).amount(new BigDecimal("246.00"))
-                    .currency(Currency.MXN).status(PaymentStatus.SUCCEEDED).build());
+            var paymentAttempt = paymentAttemptRepository.saveAndFlush(
+                    PaymentAttemptEntity.builder()
+                            .orderId(orderId)
+                            .provider(PaymentProvider.STRIPE)
+                            .providerRef(PAYMENT_INTENT_ID)
+                            .idempotencyKey(UUID.randomUUID().toString())
+                            .amount(new BigDecimal("246.00"))
+                            .currency(Currency.MXN)
+                            .status(PaymentStatus.SUCCEEDED)
+                            .build());
             paymentId = paymentAttempt.getId();
-            var paymentRefund = PaymentRefundEntity.builder().paymentAttempt(paymentAttempt)
-                    .idempotencyKey(UUID.randomUUID().toString()).build();
+            var paymentRefund = PaymentRefundEntity.builder()
+                    .paymentAttempt(paymentAttempt)
+                    .idempotencyKey(UUID.randomUUID().toString())
+                    .build();
             paymentRefund.markAsPending(PROVIDER_REFUND_ID);
             paymentRefundId = paymentRefundRepository.saveAndFlush(paymentRefund).getId();
         });

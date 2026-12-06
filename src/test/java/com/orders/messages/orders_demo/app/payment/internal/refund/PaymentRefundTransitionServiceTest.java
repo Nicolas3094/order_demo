@@ -52,11 +52,20 @@ class PaymentRefundTransitionServiceTest {
     @BeforeEach
     void setUp() {
         paymentRefundId = UUID.randomUUID();
-        var paymentAttempt = PaymentAttemptEntity.builder().id(UUID.randomUUID()).orderId(UUID.randomUUID())
-                .provider(PaymentProvider.STRIPE).providerRef(PAYMENT_INTENT_ID)
-                .amount(new BigDecimal("246.00")).currency(Currency.MXN).status(PaymentStatus.SUCCEEDED).build();
-        paymentRefund = PaymentRefundEntity.builder().id(paymentRefundId).paymentAttempt(paymentAttempt)
-                .idempotencyKey("refund-operation").build();
+        var paymentAttempt = PaymentAttemptEntity.builder()
+                .id(UUID.randomUUID())
+                .orderId(UUID.randomUUID())
+                .provider(PaymentProvider.STRIPE)
+                .providerRef(PAYMENT_INTENT_ID)
+                .amount(new BigDecimal("246.00"))
+                .currency(Currency.MXN)
+                .status(PaymentStatus.SUCCEEDED)
+                .build();
+        paymentRefund = PaymentRefundEntity.builder()
+                .id(paymentRefundId)
+                .paymentAttempt(paymentAttempt)
+                .idempotencyKey("refund-operation")
+                .build();
     }
 
     @ParameterizedTest
