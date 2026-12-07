@@ -14,7 +14,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -40,7 +39,6 @@ import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeRefundStatus;
 import com.stripe.exception.InvalidRequestException;
 
 import jakarta.persistence.EntityManager;
@@ -133,15 +131,10 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
     }
 
     @ParameterizedTest
-    @CsvSource({
-            "PENDING,PENDING",
-            "SUCCEEDED,SUCCEEDED",
-            "FAILED,FAILED",
-            "REQUIRES_ACTION,REQUIRES_ACTION",
-            "CANCELED,CANCELLED" })
-    void shouldPersistStripeRefundResultWithoutChangingOriginalPaymentOrPaidOrder(
-            StripeRefundStatus stripeStatus, RefundStatus refundStatus) throws Exception {
-        respondWithStripeRefund(stripeStatus);
+    @EnumSource(value = RefundStatus.class, names = { "UNKNOWN", "CREATED" }, mode = EnumSource.Mode.EXCLUDE)
+    void shouldPersistStripeRefundResultWithoutChangingOriginalPaymentOrPaidOrder(RefundStatus refundStatus)
+            throws Exception {
+        respondWithStripeRefund(refundStatus);
 
         var paymentRefundResponse = paymentRefundService.initializeRefund(orderId, paymentId);
 
@@ -168,7 +161,7 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldPersistFailureReasonReturnedByStripe() {
-        respondWithStripeRefund(StripeRefundStatus.FAILED);
+        respondWithStripeRefund(RefundStatus.FAILED);
 
         var paymentRefundResponse = paymentRefundService.initializeRefund(orderId, paymentId);
 
@@ -177,8 +170,8 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
     }
 
     @ParameterizedTest
-    @EnumSource(value = StripeRefundStatus.class, mode = EnumSource.Mode.EXCLUDE, names = { "UNKNOWN" })
-    void shouldReuseStoredRefundWithoutAnotherProviderRequest(StripeRefundStatus stripeStatus) {
+    @EnumSource(value = RefundStatus.class, mode = EnumSource.Mode.EXCLUDE, names = { "UNKNOWN", "CREATED" })
+    void shouldReuseStoredRefundWithoutAnotherProviderRequest(RefundStatus stripeStatus) {
         respondWithStripeRefund(stripeStatus);
         var firstRefundResponse = paymentRefundService.initializeRefund(orderId, paymentId);
         stripeStub.drainRequests();
@@ -208,7 +201,7 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
         assertThat(createdRefund.getFailureReason()).isNull();
         assertOriginalPaymentAndOrderUnchanged();
 
-        respondWithStripeRefund(StripeRefundStatus.SUCCEEDED);
+        respondWithStripeRefund(RefundStatus.SUCCEEDED);
 
         var retriedRefundResponse = paymentRefundService.initializeRefund(orderId, paymentId);
 
@@ -226,7 +219,7 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
             return paymentRefundRepository.saveAndFlush(PaymentRefundEntity.builder()
                     .paymentAttempt(paymentAttempt).idempotencyKey(paymentIdempotencyKey).build()).getId();
         });
-        respondWithStripeRefund(StripeRefundStatus.SUCCEEDED);
+        respondWithStripeRefund(RefundStatus.SUCCEEDED);
 
         var paymentRefundResponse = paymentRefundService.initializeRefund(orderId, paymentId);
 
@@ -237,7 +230,7 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldKeepCreatedRefundWhenStripeReturnsUnknownStatus() {
-        respondWithStripeRefund(StripeRefundStatus.UNKNOWN);
+        respondWithStripeRefund(RefundStatus.UNKNOWN);
 
         Throwable refundFailure = catchThrowable(() -> paymentRefundService.initializeRefund(orderId, paymentId));
 
@@ -340,7 +333,7 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
 
     @Test
     void shouldReuseOneLocalRefundAndProviderKeyWhenTwoRequestsRunConcurrently() throws Exception {
-        respondWithStripeRefund(StripeRefundStatus.SUCCEEDED);
+        respondWithStripeRefund(RefundStatus.SUCCEEDED);
         var refundStart = new CountDownLatch(1);
         var refundExecutor = Executors.newFixedThreadPool(2);
 
@@ -405,7 +398,7 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
         });
     }
 
-    private void respondWithStripeRefund(StripeRefundStatus stripeStatus) {
+    private void respondWithStripeRefund(RefundStatus stripeStatus) {
         stripeStub.respondTo("POST", "/v1/refunds", 200, """
                 {
                     "id":"%s",

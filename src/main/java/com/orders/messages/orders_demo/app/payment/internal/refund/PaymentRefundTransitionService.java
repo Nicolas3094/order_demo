@@ -53,6 +53,14 @@ public class PaymentRefundTransitionService {
 
         validateRefunds(stripeRefund, persistedRefund);
 
+        var stripeStatus = RefundStatus.getFromName(stripeRefund.getStatus());
+        boolean isADelayedStripeEvent = RefundStatus.SUCCEEDED == persistedRefund.getStatus()
+                && (RefundStatus.PENDING == stripeStatus || RefundStatus.REQUIRES_ACTION == stripeStatus);
+
+        if (isADelayedStripeEvent) {
+            return;
+        }
+
         switch (RefundStatus.getFromName(stripeRefund.getStatus())) {
             case PENDING -> persistedRefund.markAsPending(stripeRefund.getId());
 

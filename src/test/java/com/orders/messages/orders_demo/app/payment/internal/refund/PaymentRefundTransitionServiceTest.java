@@ -91,7 +91,8 @@ class PaymentRefundTransitionServiceTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = { " ", "\t\n" })
-    void transitionRefundState_WhenPaymentIntentIsMissingOrBlank_ShouldRejectPayloadWithoutChanges(String paymentIntentId) {
+    void transitionRefundState_WhenPaymentIntentIsMissingOrBlank_ShouldRejectPayloadWithoutChanges(
+            String paymentIntentId) {
         var stripeRefund = createStripeRefund();
         stripeRefund.setPaymentIntent(paymentIntentId);
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
@@ -261,6 +262,97 @@ class PaymentRefundTransitionServiceTest {
 
         assertThat(transitionFailure).isInstanceOf(PaymentRefundNotFoundException.class);
         verifyNoInteractions(stripeAmountConverter);
+        verify(paymentRefundRepository, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "pending", "requires_action" })
+    void transitionRefundState_WhenSucceededRefundReceivesDelayedStatus_ShouldKeepSuccessWithoutSaving(
+            String delayedStatus) {
+        var stripeRefund = createStripeRefund();
+        stripeRefund.setStatus(delayedStatus);
+        paymentRefund.markAsSucceeded(PROVIDER_REFUND_ID);
+        when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        when(stripeAmountConverter.toMinorUnits(paymentRefund.getAmount(), Currency.MXN)).thenReturn(24600L);
+
+        paymentRefundTransitionService.transitionRefundState(stripeRefund, paymentRefundId);
+
+        assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
+        assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
+        assertThat(paymentRefund.getFailureReason()).isNull();
+        verify(paymentRefundRepository, never()).save(any());
+    }
+
+    @Test
+    void transitionRefundState_WhenSuccessIsRepeated_ShouldKeepSameRefundResult() {
+        var stripeRefund = createStripeRefund();
+        paymentRefund.markAsSucceeded(PROVIDER_REFUND_ID);
+        when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        when(stripeAmountConverter.toMinorUnits(paymentRefund.getAmount(), Currency.MXN)).thenReturn(24600L);
+
+        paymentRefundTransitionService.transitionRefundState(stripeRefund, paymentRefundId);
+
+        assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
+        assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
+        assertThat(paymentRefund.getFailureReason()).isNull();
+    }
+
+    @Test
+    void transitionRefundState_WhenSucceededRefundLaterFails_ShouldApplyConfirmedBankFailure() {
+        var stripeRefund = createStripeRefund();
+        stripeRefund.setStatus("failed");
+        stripeRefund.setFailureReason("declined");
+        paymentRefund.markAsSucceeded(PROVIDER_REFUND_ID);
+        when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        when(stripeAmountConverter.toMinorUnits(paymentRefund.getAmount(), Currency.MXN)).thenReturn(24600L);
+
+        paymentRefundTransitionService.transitionRefundState(stripeRefund, paymentRefundId);
+
+        assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.FAILED);
+        assertThat(paymentRefund.getFailureReason()).isEqualTo("declined");
+        assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
+        verify(paymentRefundRepository).save(paymentRefund);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "pending", "requires_action" })
+    void transitionRefundState_WhenDelayedEventHasDifferentReference_ShouldRejectBeforeIgnoringStatus(
+            String delayedStatus) {
+        var stripeRefund = createStripeRefund();
+        stripeRefund.setStatus(delayedStatus);
+        stripeRefund.setId("re_another_refund");
+        paymentRefund.markAsSucceeded(PROVIDER_REFUND_ID);
+        when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        when(stripeAmountConverter.toMinorUnits(paymentRefund.getAmount(), Currency.MXN)).thenReturn(24600L);
+
+        Throwable transitionFailure = catchThrowable(
+                () -> paymentRefundTransitionService.transitionRefundState(stripeRefund, paymentRefundId));
+
+        assertThat(transitionFailure).isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Refund reference does not match with registered one.");
+        assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
+        assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
+        verify(paymentRefundRepository, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "pending", "requires_action" })
+    void transitionRefundState_WhenDelayedEventHasDifferentAmount_ShouldRejectBeforeIgnoringStatus(
+            String delayedStatus) {
+        var stripeRefund = createStripeRefund();
+        stripeRefund.setStatus(delayedStatus);
+        stripeRefund.setAmount(1L);
+        paymentRefund.markAsSucceeded(PROVIDER_REFUND_ID);
+        when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        when(stripeAmountConverter.toMinorUnits(paymentRefund.getAmount(), Currency.MXN)).thenReturn(24600L);
+
+        Throwable transitionFailure = catchThrowable(
+                () -> paymentRefundTransitionService.transitionRefundState(stripeRefund, paymentRefundId));
+
+        assertThat(transitionFailure).isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Refund attempt does not match with registered amount and/or currency.");
+        assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
+        assertThat(paymentRefund.getFailureReason()).isNull();
         verify(paymentRefundRepository, never()).save(any());
     }
 

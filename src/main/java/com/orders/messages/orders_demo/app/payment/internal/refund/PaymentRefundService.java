@@ -10,6 +10,7 @@ import org.springframework.util.StringUtils;
 
 import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.api.PaymentRefundResponse;
+import com.orders.messages.orders_demo.app.payment.api.RefundStatus;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
@@ -18,7 +19,6 @@ import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNo
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentRefundNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeRefundService;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeRefundStatus;
 import com.stripe.exception.StripeException;
 
 /**
@@ -89,26 +89,42 @@ public class PaymentRefundService {
                     validatedRefund.getId(),
                     validatedRefund.getProviderPaymentRef());
 
-            return switch (StripeRefundStatus.fromName(response.getStatus())) {
-                case PENDING ->
-                    changeRefundStatus(validatedRefund.getId(), (payment) -> payment.markAsPending(response.getId()));
+            var refundStatus = RefundStatus.getFromName(response.getStatus());
 
-                case SUCCEEDED ->
-                    changeRefundStatus(validatedRefund.getId(),
-                            (payment) -> payment.markAsSucceeded(response.getId()));
+            if (!StringUtils.hasText(response.getId())) {
+                throw new InvalidPaymentStateException("Provider refund ID is empty.");
+            }
+
+            return switch (refundStatus) {
+                case PENDING -> changeRefundStatus(
+                        validatedRefund.getId(),
+                        response.getId(),
+                        refundStatus,
+                        (payment) -> payment.markAsPending(response.getId()));
+
+                case SUCCEEDED -> changeRefundStatus(
+                        validatedRefund.getId(),
+                        response.getId(),
+                        refundStatus,
+                        (payment) -> payment.markAsSucceeded(response.getId()));
 
                 case FAILED -> changeRefundStatus(
                         validatedRefund.getId(),
+                        response.getId(),
+                        refundStatus,
                         (payment) -> payment.markAsFailed(response.getId(), response.getFailureReason()));
 
-                case REQUIRES_ACTION ->
-                    changeRefundStatus(
-                            validatedRefund.getId(),
-                            (payment) -> payment.markAsRequiresAction(response.getId()));
+                case REQUIRES_ACTION -> changeRefundStatus(
+                        validatedRefund.getId(),
+                        response.getId(),
+                        refundStatus,
+                        (payment) -> payment.markAsRequiresAction(response.getId()));
 
-                case CANCELED ->
-                    changeRefundStatus(validatedRefund.getId(),
-                            (payment) -> payment.markAsCancelled(response.getId()));
+                case CANCELLED -> changeRefundStatus(
+                        validatedRefund.getId(),
+                        response.getId(),
+                        refundStatus,
+                        (payment) -> payment.markAsCancelled(response.getId()));
 
                 default -> throw new IllegalStateException("Unknown Stripe refund status.");
             };
@@ -122,11 +138,26 @@ public class PaymentRefundService {
      * Locks the current refund, applies the provider result and maps the response
      * within one transaction. The lock is released when the transaction ends.
      */
-    private PaymentRefundResponse changeRefundStatus(UUID refundId, Consumer<PaymentRefundEntity> consumer) {
+    private PaymentRefundResponse changeRefundStatus(
+            UUID refundId,
+            String stripeRefundId,
+            RefundStatus stripeStatus,
+            Consumer<PaymentRefundEntity> consumer) {
         return transactionTemplate.execute(
                 status -> {
                     var persistedRefund = paymentRefundRepository.findByIdForUpdate(refundId)
                             .orElseThrow(PaymentRefundNotFoundException::new);
+
+                    if (RefundStatus.SUCCEEDED == persistedRefund.getStatus()
+                            && (RefundStatus.PENDING == stripeStatus
+                                    || RefundStatus.REQUIRES_ACTION == stripeStatus)) {
+
+                        if (!stripeRefundId.equals(persistedRefund.getProviderRefundId())) {
+                            throw new InvalidPaymentStateException("Invalid provider refund ID.");
+                        }
+
+                        return PaymentRefundMapper.toResponse(persistedRefund);
+                    }
 
                     consumer.accept(persistedRefund);
 

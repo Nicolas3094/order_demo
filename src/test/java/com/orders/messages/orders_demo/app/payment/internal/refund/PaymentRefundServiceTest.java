@@ -434,6 +434,93 @@ class PaymentRefundServiceTest {
         verify(paymentRefundRepository).save(freshlyLoadedRefund);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = { "pending", "requires_action" })
+    void initializeRefund_WhenWebhookConfirmsSuccessBeforeInitialStripeResponse_ShouldReturnConfirmedSuccess(
+            String delayedStripeStatus) throws Exception {
+        var paymentAttempt = createPayment(PaymentStatus.SUCCEEDED, PaymentProvider.STRIPE);
+        var preparedRefund = createRefund(paymentAttempt);
+        var persistedRefund = createRefund(paymentAttempt);
+        var delayedStripeResponse = createStripeRefund(delayedStripeStatus);
+        mockExistingRefund(paymentAttempt, preparedRefund);
+        when(stripeRefundService.createRefund(refundId, PROVIDER_PAYMENT_ID)).thenAnswer(invocation -> {
+            persistedRefund.markAsSucceeded(PROVIDER_REFUND_ID);
+            return delayedStripeResponse;
+        });
+        when(paymentRefundRepository.findByIdForUpdate(refundId)).thenReturn(Optional.of(persistedRefund));
+
+        var paymentRefundResponse = paymentRefundService.initializeRefund(orderId, paymentId);
+
+        assertThat(paymentRefundResponse.id()).isEqualTo(refundId);
+        assertThat(paymentRefundResponse.status()).isEqualTo(RefundStatus.SUCCEEDED);
+        assertThat(paymentRefundResponse.failureReason()).isNull();
+        assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
+        assertThat(persistedRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
+        assertThat(persistedRefund.getFailureReason()).isNull();
+        assertThat(preparedRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
+        verify(stripeRefundService).createRefund(refundId, PROVIDER_PAYMENT_ID);
+        verify(paymentRefundRepository, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "pending", "requires_action" })
+    void initializeRefund_WhenDelayedStripeResponseHasDifferentReference_ShouldRejectWithoutChangingConfirmedRefund(
+            String delayedStripeStatus) throws Exception {
+        var paymentAttempt = createPayment(PaymentStatus.SUCCEEDED, PaymentProvider.STRIPE);
+        var preparedRefund = createRefund(paymentAttempt);
+        var persistedRefund = createRefund(paymentAttempt);
+        var delayedStripeResponse = createStripeRefund(delayedStripeStatus);
+        delayedStripeResponse.setId("re_another_refund");
+        mockExistingRefund(paymentAttempt, preparedRefund);
+        when(stripeRefundService.createRefund(refundId, PROVIDER_PAYMENT_ID)).thenAnswer(invocation -> {
+            persistedRefund.markAsSucceeded(PROVIDER_REFUND_ID);
+            return delayedStripeResponse;
+        });
+        when(paymentRefundRepository.findByIdForUpdate(refundId)).thenReturn(Optional.of(persistedRefund));
+
+        Throwable refundFailure = catchThrowable(() -> paymentRefundService.initializeRefund(orderId, paymentId));
+
+        assertThat(refundFailure).isInstanceOf(InvalidPaymentStateException.class);
+        assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
+        assertThat(persistedRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
+        assertThat(persistedRefund.getFailureReason()).isNull();
+        assertThat(persistedRefund.getAmount()).isEqualByComparingTo("246.00");
+        assertThat(persistedRefund.getCurrency()).isEqualTo(Currency.MXN);
+        assertThat(preparedRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
+        verify(stripeRefundService).createRefund(refundId, PROVIDER_PAYMENT_ID);
+        verify(paymentRefundRepository, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = { " ", "\t\n" })
+    void initializeRefund_WhenDelayedStripeResponseHasMissingReference_ShouldRejectWithoutChangingConfirmedRefund(
+            String providerRefundId) throws Exception {
+        var paymentAttempt = createPayment(PaymentStatus.SUCCEEDED, PaymentProvider.STRIPE);
+        var preparedRefund = createRefund(paymentAttempt);
+        var persistedRefund = createRefund(paymentAttempt);
+        var delayedStripeResponse = createStripeRefund("pending");
+        delayedStripeResponse.setId(providerRefundId);
+        mockExistingRefund(paymentAttempt, preparedRefund);
+        when(stripeRefundService.createRefund(refundId, PROVIDER_PAYMENT_ID)).thenAnswer(invocation -> {
+            persistedRefund.markAsSucceeded(PROVIDER_REFUND_ID);
+            return delayedStripeResponse;
+        });
+
+        Throwable refundFailure = catchThrowable(() -> paymentRefundService.initializeRefund(orderId, paymentId));
+
+        assertThat(refundFailure).isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Provider refund ID is empty.");
+        assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
+        assertThat(persistedRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
+        assertThat(persistedRefund.getFailureReason()).isNull();
+        assertThat(persistedRefund.getAmount()).isEqualByComparingTo("246.00");
+        assertThat(persistedRefund.getCurrency()).isEqualTo(Currency.MXN);
+        assertThat(preparedRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
+        verify(paymentRefundRepository, never()).findByIdForUpdate(any());
+        verify(paymentRefundRepository, never()).save(any());
+    }
+
     private void mockNewRefund(PaymentAttemptEntity paymentAttempt, PaymentRefundEntity paymentRefund) {
         when(paymentAttemptRepository.findByIdForUpdate(paymentId)).thenReturn(Optional.of(paymentAttempt));
         when(paymentRefundRepository.findByIdempotencyKey(paymentAttempt.getIdempotencyKey()))

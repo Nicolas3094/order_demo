@@ -33,6 +33,7 @@ import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookPayloadException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.stripe.model.Refund;
 
 import jakarta.persistence.EntityManager;
@@ -206,6 +207,91 @@ class PaymentRefundTransitionServiceIntegrationTest extends PostgresContainer {
         assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertThat(persistedRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
         assertThat(persistedRefund.getFailureReason()).isNull();
+        assertOriginalPaymentAndOrderUnchanged();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "pending", "requires_action", "succeeded" })
+    void shouldKeepSucceededRefundUnchangedForDelayedOrRepeatedNotifications(String receivedStatus) {
+        markRefundAsSucceeded();
+        var refundBeforeNotification = readRefund();
+        var stripeRefund = createStripeRefund();
+        stripeRefund.setStatus(receivedStatus);
+
+        paymentRefundTransitionService.transitionRefundState(stripeRefund, paymentRefundId);
+
+        assertSucceededRefundUnchanged(refundBeforeNotification);
+    }
+
+    @Test
+    void shouldPersistConfirmedBankFailureAfterRefundSucceeded() {
+        markRefundAsSucceeded();
+        var refundBeforeNotification = readRefund();
+        var stripeRefund = createStripeRefund();
+        stripeRefund.setStatus("failed");
+        stripeRefund.setFailureReason("declined");
+
+        paymentRefundTransitionService.transitionRefundState(stripeRefund, paymentRefundId);
+
+        var persistedRefund = readRefund();
+        assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.FAILED);
+        assertThat(persistedRefund.getFailureReason()).isEqualTo("declined");
+        assertThat(persistedRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
+        assertThat(persistedRefund.getVersion()).isGreaterThan(refundBeforeNotification.getVersion());
+        assertOriginalPaymentAndOrderUnchanged();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "pending", "requires_action" })
+    void shouldRejectDelayedNotificationForAnotherRefundBeforeIgnoringItsStatus(String delayedStatus) {
+        markRefundAsSucceeded();
+        var refundBeforeNotification = readRefund();
+        var stripeRefund = createStripeRefund();
+        stripeRefund.setStatus(delayedStatus);
+        stripeRefund.setId("re_another_refund");
+
+        Throwable transitionFailure = catchThrowable(
+                () -> paymentRefundTransitionService.transitionRefundState(stripeRefund, paymentRefundId));
+
+        assertThat(transitionFailure).isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Refund reference does not match with registered one.");
+        assertSucceededRefundUnchanged(refundBeforeNotification);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "pending", "requires_action" })
+    void shouldRejectDelayedNotificationWithDifferentAmountBeforeIgnoringItsStatus(String delayedStatus) {
+        markRefundAsSucceeded();
+        var refundBeforeNotification = readRefund();
+        var stripeRefund = createStripeRefund();
+        stripeRefund.setStatus(delayedStatus);
+        stripeRefund.setAmount(1L);
+
+        Throwable transitionFailure = catchThrowable(
+                () -> paymentRefundTransitionService.transitionRefundState(stripeRefund, paymentRefundId));
+
+        assertThat(transitionFailure).isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Refund attempt does not match with registered amount and/or currency.");
+        assertSucceededRefundUnchanged(refundBeforeNotification);
+    }
+
+    private void markRefundAsSucceeded() {
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            var persistedRefund = paymentRefundRepository.findById(paymentRefundId).orElseThrow();
+            persistedRefund.markAsSucceeded(PROVIDER_REFUND_ID);
+        });
+    }
+
+    private void assertSucceededRefundUnchanged(PaymentRefundEntity refundBeforeNotification) {
+        var persistedRefund = readRefund();
+        assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
+        assertThat(persistedRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
+        assertThat(persistedRefund.getFailureReason()).isNull();
+        assertThat(persistedRefund.getAmount()).isEqualByComparingTo("246.00");
+        assertThat(persistedRefund.getCurrency()).isEqualTo(Currency.MXN);
+        assertThat(persistedRefund.getCreatedAt()).isEqualTo(refundBeforeNotification.getCreatedAt());
+        assertThat(persistedRefund.getUpdatedAt()).isEqualTo(refundBeforeNotification.getUpdatedAt());
+        assertThat(persistedRefund.getVersion()).isEqualTo(refundBeforeNotification.getVersion());
         assertOriginalPaymentAndOrderUnchanged();
     }
 
