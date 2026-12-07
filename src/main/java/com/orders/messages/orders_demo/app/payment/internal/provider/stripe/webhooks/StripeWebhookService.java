@@ -66,18 +66,15 @@ public class StripeWebhookService {
 
         Event event = obtainValidatedEvent(payload, sigHeader);
 
-        switch (event.getType()) {
+        switch (StripeWebhookEvents.getFromName(event.getType())) {
 
-            case StripeConstants.PAYMENT_INTENT_EVENT_SUCCEEDED -> handleOnSuccess(event);
+            case PAYMENT_SUCCEEDED -> handleOnSuccess(event);
 
-            case StripeConstants.CHECKOUT_SESSION_EVENT_EXPIRED -> handleOnExpire(event);
+            case CHECKOUT_EXPIRED -> handleOnExpire(event);
 
-            case StripeConstants.CHECKOUT_ASYNC_EVENT_FAILED -> handleOnFailure(event);
+            case CHECKOUT_ASYNC_PAYMENT_FAILED -> handleOnFailure(event);
 
-            case StripeConstants.REFUND_EVENT_CREATED,
-                    StripeConstants.REFUND_EVENT_UPDATED,
-                    StripeConstants.REFUND_EVENT_FAILED ->
-                handleRefund(event);
+            case REFUND_CREATED, REFUND_UPDATED, REFUND_FAILED -> handleRefund(event);
 
             default -> {
             }

@@ -184,7 +184,8 @@ class PaymentRefundEntityTest {
         var illegalArgumentException = assertThrows(IllegalArgumentException.class,
                 () -> createRefundBuilder(paymentAttempt).build());
 
-        assertThat(illegalArgumentException).hasMessage("Provider payment reference must contain between 1 and 255 characters.");
+        assertThat(illegalArgumentException)
+                .hasMessage("Provider payment reference must contain between 1 and 255 characters.");
     }
 
     @Test
@@ -230,7 +231,7 @@ class PaymentRefundEntityTest {
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentRefund.markAsPending(PROVIDER_REFUND_ID));
 
-        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to PENDING.");
+        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to pending.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.FAILED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
     }
@@ -243,7 +244,7 @@ class PaymentRefundEntityTest {
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentRefund.markAsPending(PROVIDER_REFUND_ID));
 
-        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to PENDING.");
+        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to pending.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CANCELLED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
     }
@@ -256,7 +257,7 @@ class PaymentRefundEntityTest {
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentRefund.markAsPending(PROVIDER_REFUND_ID));
 
-        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to PENDING.");
+        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to pending.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
     }
@@ -304,7 +305,7 @@ class PaymentRefundEntityTest {
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentRefund.markAsRequiresAction(PROVIDER_REFUND_ID));
 
-        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to REQUIRES_ACTION.");
+        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to requires_action.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.FAILED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
     }
@@ -317,7 +318,7 @@ class PaymentRefundEntityTest {
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentRefund.markAsRequiresAction(PROVIDER_REFUND_ID));
 
-        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to REQUIRES_ACTION.");
+        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to requires_action.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CANCELLED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
     }
@@ -330,7 +331,7 @@ class PaymentRefundEntityTest {
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentRefund.markAsRequiresAction(PROVIDER_REFUND_ID));
 
-        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to REQUIRES_ACTION.");
+        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to requires_action.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
     }
@@ -378,7 +379,7 @@ class PaymentRefundEntityTest {
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentRefund.markAsSucceeded(PROVIDER_REFUND_ID));
 
-        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to SUCCEEDED.");
+        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to succeeded.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.FAILED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
     }
@@ -391,7 +392,7 @@ class PaymentRefundEntityTest {
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentRefund.markAsSucceeded(PROVIDER_REFUND_ID));
 
-        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to SUCCEEDED.");
+        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to succeeded.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CANCELLED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
     }
@@ -439,7 +440,7 @@ class PaymentRefundEntityTest {
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentRefund.markAsCancelled(PROVIDER_REFUND_ID));
 
-        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to CANCELLED.");
+        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to canceled.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.FAILED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
     }
@@ -452,7 +453,7 @@ class PaymentRefundEntityTest {
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentRefund.markAsCancelled(PROVIDER_REFUND_ID));
 
-        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to CANCELLED.");
+        assertThat(invalidPaymentStateException).hasMessage("Closed refunds cannot change to canceled.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
     }
@@ -485,7 +486,8 @@ class PaymentRefundEntityTest {
         var illegalArgumentException = assertThrows(IllegalArgumentException.class,
                 () -> paymentRefund.markAsPending(providerRefundId));
 
-        assertThat(illegalArgumentException).hasMessage("Provider refund ID must contain between 1 and 255 characters.");
+        assertThat(illegalArgumentException)
+                .hasMessage("Provider refund ID must contain between 1 and 255 characters.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
     }
@@ -510,7 +512,8 @@ class PaymentRefundEntityTest {
         var illegalArgumentException = assertThrows(IllegalArgumentException.class,
                 () -> paymentRefund.markAsPending(providerRefundId));
 
-        assertThat(illegalArgumentException).hasMessage("Provider refund ID must contain between 1 and 255 characters.");
+        assertThat(illegalArgumentException)
+                .hasMessage("Provider refund ID must contain between 1 and 255 characters.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
     }
@@ -597,7 +600,8 @@ class PaymentRefundEntityTest {
         var illegalArgumentException = assertThrows(IllegalArgumentException.class,
                 () -> paymentRefund.markAsFailed(PROVIDER_REFUND_ID, failureReason));
 
-        assertThat(illegalArgumentException).hasMessage("Refund failure reason must contain between 1 and 500 characters.");
+        assertThat(illegalArgumentException)
+                .hasMessage("Refund failure reason must contain between 1 and 500 characters.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
         assertThat(paymentRefund.getFailureReason()).isNull();
@@ -611,7 +615,8 @@ class PaymentRefundEntityTest {
         var illegalArgumentException = assertThrows(IllegalArgumentException.class,
                 () -> paymentRefund.markAsFailed(PROVIDER_REFUND_ID, failureReason));
 
-        assertThat(illegalArgumentException).hasMessage("Refund failure reason must contain between 1 and 500 characters.");
+        assertThat(illegalArgumentException)
+                .hasMessage("Refund failure reason must contain between 1 and 500 characters.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
         assertThat(paymentRefund.getFailureReason()).isNull();

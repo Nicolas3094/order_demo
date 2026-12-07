@@ -3,6 +3,7 @@ package com.orders.messages.orders_demo.app.payment.internal.provider.stripe;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookEvents;
 import com.stripe.StripeClient;
 import com.stripe.exception.StripeException;
 import com.stripe.model.Event;
@@ -34,7 +35,7 @@ public class StripeAsyncPaymentFailureLookup {
         String afterEventId = null;
         for (int pageNumber = 0; pageNumber < MAX_EVENT_PAGES; pageNumber++) {
             var eventListParams = EventListParams.builder()
-                    .setType(StripeConstants.CHECKOUT_ASYNC_EVENT_FAILED)
+                    .setType(StripeWebhookEvents.CHECKOUT_ASYNC_PAYMENT_FAILED.toString())
                     .setLimit(EVENTS_PER_PAGE)
                     .setStartingAfter(afterEventId)
                     .build();
@@ -60,7 +61,7 @@ public class StripeAsyncPaymentFailureLookup {
     }
 
     private boolean matchesFailedCheckout(Event event, String checkoutId, String paymentIntentId) {
-        if (event == null || !StripeConstants.CHECKOUT_ASYNC_EVENT_FAILED.equals(event.getType())) {
+        if (event == null || !StripeWebhookEvents.CHECKOUT_ASYNC_PAYMENT_FAILED.compareName(event.getType())) {
             return false;
         }
         return event.getDataObjectDeserializer().getObject()

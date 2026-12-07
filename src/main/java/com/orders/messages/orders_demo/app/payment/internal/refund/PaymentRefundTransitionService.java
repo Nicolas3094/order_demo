@@ -7,12 +7,12 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.api.RefundStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookPayloadException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentRefundNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeAmountConverter;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeConstants;
 import com.stripe.model.Refund;
 
 /**
@@ -53,17 +53,17 @@ public class PaymentRefundTransitionService {
 
         validateRefunds(stripeRefund, persistedRefund);
 
-        switch (stripeRefund.getStatus()) {
-            case StripeConstants.STATUS_PENDING -> persistedRefund.markAsPending(stripeRefund.getId());
+        switch (RefundStatus.getFromName(stripeRefund.getStatus())) {
+            case PENDING -> persistedRefund.markAsPending(stripeRefund.getId());
 
-            case StripeConstants.STATUS_SUCCEEDED -> persistedRefund.markAsSucceeded(stripeRefund.getId());
+            case SUCCEEDED -> persistedRefund.markAsSucceeded(stripeRefund.getId());
 
-            case StripeConstants.STATUS_FAILED ->
+            case FAILED ->
                 persistedRefund.markAsFailed(stripeRefund.getId(), stripeRefund.getFailureReason());
 
-            case StripeConstants.STATUS_REQUIRE_ACTION -> persistedRefund.markAsRequiresAction(stripeRefund.getId());
+            case REQUIRES_ACTION -> persistedRefund.markAsRequiresAction(stripeRefund.getId());
 
-            case StripeConstants.STATUS_CANCEL -> persistedRefund.markAsCancelled(stripeRefund.getId());
+            case CANCELLED -> persistedRefund.markAsCancelled(stripeRefund.getId());
 
             default -> throw new IllegalStateException("Unknown Stripe refund status.");
         }
@@ -80,11 +80,11 @@ public class PaymentRefundTransitionService {
      *
      * @param stripeRefund    Stripe data to check
      * @param persistedRefund locked local refund used for comparison
-     * @throws PaymentProviderException     if the local provider is not Stripe
+     * @throws PaymentProviderException       if the local provider is not Stripe
      * @throws InvalidWebhookPayloadException if the refund ID, payment reference, amount,
-     *         currency or status is missing, or a required text field is blank
-     * @throws InvalidPaymentStateException if the payment reference, amount, currency
-     *         or stored refund reference differs
+     *                                        currency or status is missing, or a required text field is blank
+     * @throws InvalidPaymentStateException   if the payment reference, amount, currency
+     *                                        or stored refund reference differs
      */
     private void validateRefunds(Refund stripeRefund, PaymentRefundEntity persistedRefund) {
 

@@ -22,6 +22,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks.StripeWebhookEvents;
 import com.stripe.StripeClient;
 import com.stripe.exception.ApiConnectionException;
 import com.stripe.model.Event;
@@ -54,8 +55,10 @@ class StripeAsyncPaymentFailureLookupTest {
     @Test
     void hasConfirmedAsyncFailure_WhenMatchingEventExists_ShouldConfirmFailureWithTypeFilter() throws Exception {
         var failureEvent = failedEvent("evt_match", CHECKOUT_ID, INTENT_ID);
-        var expectedParams = EventListParams.builder().setType(StripeConstants.CHECKOUT_ASYNC_EVENT_FAILED)
-                .setLimit(100L).build();
+        var expectedParams = EventListParams.builder()
+                .setType(StripeWebhookEvents.CHECKOUT_ASYNC_PAYMENT_FAILED.toString())
+                .setLimit(100L)
+                .build();
         when(eventService.list(any(EventListParams.class))).thenReturn(eventPage(List.of(failureEvent), false));
 
         boolean failureConfirmed = asyncFailureLookup.hasConfirmedAsyncFailure(CHECKOUT_ID, INTENT_ID);
@@ -150,9 +153,13 @@ class StripeAsyncPaymentFailureLookupTest {
         assertThat(failureConfirmed).isTrue();
         var requestOrder = inOrder(eventService);
         requestOrder.verify(eventService).list(EventListParams.builder()
-                .setType(StripeConstants.CHECKOUT_ASYNC_EVENT_FAILED).setLimit(100L).build());
+                .setType(StripeWebhookEvents.CHECKOUT_ASYNC_PAYMENT_FAILED.toString())
+                .setLimit(100L)
+                .build());
         requestOrder.verify(eventService).list(EventListParams.builder()
-                .setType(StripeConstants.CHECKOUT_ASYNC_EVENT_FAILED).setLimit(100L).setStartingAfter("evt_first_page")
+                .setType(StripeWebhookEvents.CHECKOUT_ASYNC_PAYMENT_FAILED.toString())
+                .setLimit(100L)
+                .setStartingAfter("evt_first_page")
                 .build());
     }
 
