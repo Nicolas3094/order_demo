@@ -4,6 +4,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
@@ -65,7 +66,7 @@ public class PaymentRefundService {
             throw new IllegalStateException("Refund coordination must run outside a database transaction.");
         }
 
-        var validatedRefund = recoverRefundPayment(orderId, paymentId);
+        var validatedRefund = recoverOrCreateRefundPayment(orderId, paymentId);
 
         return switch (validatedRefund.getStatus()) {
             case CREATED -> handleWithStripe(validatedRefund);
@@ -171,7 +172,7 @@ public class PaymentRefundService {
      * the same refund. The payment's key identifies the local refund; the refund ID
      * identifies the request sent to Stripe.
      */
-    private PaymentRefundEntity recoverRefundPayment(UUID orderId, UUID paymentId) {
+    private PaymentRefundEntity recoverOrCreateRefundPayment(UUID orderId, UUID paymentId) {
         return transactionTemplate.execute(event -> {
 
             PaymentAttemptEntity paymentAttempt = paymentAttemptRepository.findByIdForUpdate(paymentId)
@@ -212,6 +213,38 @@ public class PaymentRefundService {
 
             return paymentRefundRepository.save(newRefund);
         });
+    }
+
+    @Transactional
+    public PaymentRefundEntity recoverRefundPayment(UUID orderId, UUID paymentId) {
+
+        PaymentAttemptEntity paymentAttempt = paymentAttemptRepository.findByIdForUpdate(paymentId)
+                .orElseThrow(PaymentNotFoundException::new);
+
+        if (PaymentStatus.SUCCEEDED != paymentAttempt.getStatus()) {
+            throw new InvalidPaymentStateException("Only succeeded payments can be refunded.");
+        }
+
+        if (PaymentProvider.STRIPE != paymentAttempt.getProvider()) {
+            throw new InvalidPaymentStateException("Refund is currently supported only for STRIPE.");
+        }
+
+        if (!orderId.equals(paymentAttempt.getOrderId())) {
+            throw new PaymentNotFoundException();
+        }
+
+        if (!StringUtils.hasText(paymentAttempt.getIdempotencyKey())) {
+            throw new InvalidPaymentStateException("Payment must have idempotency key.");
+        }
+
+        var existentRefund = paymentRefundRepository.findByIdempotencyKey(paymentAttempt.getIdempotencyKey())
+                .orElseThrow(PaymentRefundNotFoundException::new);
+
+        if (!existentRefund.getPaymentAttempt().getId().equals(paymentAttempt.getId())) {
+            throw new InvalidPaymentStateException("Refunded payment must come from the requested payment.");
+        }
+
+        return existentRefund;
     }
 
 }

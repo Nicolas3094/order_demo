@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.UUID;
+import java.util.Map;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -231,6 +234,225 @@ public class StripeRefundServiceIntegrationTest {
                 .containsEntry("metadata[paymentRefundId]", paymentRefundId.toString())
                     .doesNotContainKeys("amount", "reason");
         });
+    }
+
+    @Test
+    void shouldRetrieveKnownRefundDirectlyByProviderRefundId() throws Exception {
+        stripeStub.respondTo("GET", REFUNDS_PATH + "/" + REFUND_INTENT_ID, 200,
+                lookupRefundJson(REFUND_INTENT_ID, PAYMENT_INTENT_ID,
+                        Map.of("paymentRefundId", paymentRefundId.toString())));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefund(REFUND_INTENT_ID);
+
+        assertThat(retrievedRefund).isPresent();
+        assertThat(retrievedRefund.orElseThrow().getId()).isEqualTo(REFUND_INTENT_ID);
+        assertThat(retrievedRefund.orElseThrow().getPaymentIntent()).isEqualTo(PAYMENT_INTENT_ID);
+        var stripeRequest = stripeStub.awaitRequest();
+        assertThat(stripeRequest.method()).isEqualTo("GET");
+        assertThat(stripeRequest.path()).isEqualTo(REFUNDS_PATH + "/" + REFUND_INTENT_ID);
+        assertThat(stripeRequest.queryParameters()).isEmpty();
+        assertThat(stripeRequest.idempotencyKey()).isNull();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @Test
+    void shouldPropagateMissingRefundInsteadOfReturningAnEmptySuccessfulLookup() throws Exception {
+        stripeStub.respondTo("GET", REFUNDS_PATH + "/re_missing", 404, """
+                {"error":{"type":"invalid_request_error","code":"resource_missing",
+                 "param":"id","message":"No such refund."}}
+                """);
+
+        assertThatThrownBy(() -> stripeRefundService.retrieveStripeRefund("re_missing"))
+                .isInstanceOf(InvalidRequestException.class);
+
+        assertThat(stripeStub.awaitRequest().path()).isEqualTo(REFUNDS_PATH + "/re_missing");
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @Test
+    void shouldPropagateApiFailureWhenRetrievingKnownRefund() throws Exception {
+        stripeStub.respondTo("GET", REFUNDS_PATH + "/" + REFUND_INTENT_ID, 500,
+                "{\"error\":{\"type\":\"api_error\",\"message\":\"Lookup unavailable.\"}}");
+
+        assertThatThrownBy(() -> stripeRefundService.retrieveStripeRefund(REFUND_INTENT_ID))
+                .isInstanceOf(ApiException.class);
+
+        assertThat(stripeStub.awaitRequest().method()).isEqualTo("GET");
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @Test
+    void shouldPropagateConnectionFailureWhenRetrievingKnownRefund() {
+        stripeStub.disconnectOn("GET", REFUNDS_PATH + "/" + REFUND_INTENT_ID);
+
+        assertThatThrownBy(() -> stripeRefundService.retrieveStripeRefund(REFUND_INTENT_ID))
+                .isInstanceOf(ApiConnectionException.class);
+
+        assertThat(stripeStub.receivedRequests()).isNotEmpty().allSatisfy(stripeRequest -> {
+            assertThat(stripeRequest.method()).isEqualTo("GET");
+            assertThat(stripeRequest.path()).isEqualTo(REFUNDS_PATH + "/" + REFUND_INTENT_ID);
+        });
+    }
+
+    @Test
+    void shouldFindMatchingMetadataAndFilterStripeListByPaymentIntent() throws Exception {
+        stripeStub.respondTo("GET", REFUNDS_PATH, 200, refundPage(false,
+                lookupRefundJson(REFUND_INTENT_ID, PAYMENT_INTENT_ID,
+                        Map.of("paymentRefundId", paymentRefundId.toString()))));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).isPresent();
+        assertThat(retrievedRefund.orElseThrow().getId()).isEqualTo(REFUND_INTENT_ID);
+        assertThat(retrievedRefund.orElseThrow().getMetadata())
+                .containsEntry("paymentRefundId", paymentRefundId.toString());
+        var stripeRequest = stripeStub.awaitRequest();
+        assertThat(stripeRequest.method()).isEqualTo("GET");
+        assertThat(stripeRequest.queryParameters()).containsEntry("payment_intent", PAYMENT_INTENT_ID)
+                .containsEntry("limit", "100");
+        assertThat(stripeRequest.idempotencyKey()).isNull();
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @Test
+    void shouldSkipUnrelatedMetadataBeforeReturningMatchingRefund() throws Exception {
+        String missingMetadataRefund = lookupRefundJson("re_no_metadata", PAYMENT_INTENT_ID, null);
+        String missingKeyRefund = lookupRefundJson("re_wrong_key", PAYMENT_INTENT_ID,
+                Map.of("anotherKey", paymentRefundId.toString()));
+        String differentValueRefund = lookupRefundJson("re_wrong_value", PAYMENT_INTENT_ID,
+                Map.of("paymentRefundId", UUID.randomUUID().toString()));
+        String matchingRefund = lookupRefundJson(REFUND_INTENT_ID, PAYMENT_INTENT_ID,
+                Map.of("paymentRefundId", paymentRefundId.toString()));
+        stripeStub.respondTo("GET", REFUNDS_PATH, 200,
+                refundPage(false, missingMetadataRefund, missingKeyRefund, differentValueRefund, matchingRefund));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).isPresent();
+        assertThat(retrievedRefund.orElseThrow().getId()).isEqualTo(REFUND_INTENT_ID);
+        assertThat(stripeStub.receivedRequests()).hasSize(1);
+    }
+
+    @Test
+    void shouldReturnEmptyWhenStripeListHasNoRefunds() throws Exception {
+        stripeStub.respondTo("GET", REFUNDS_PATH, 200, refundPage(false));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).isEmpty();
+        assertThat(stripeStub.receivedRequests()).singleElement().satisfies(stripeRequest ->
+                assertThat(stripeRequest.method()).isEqualTo("GET"));
+    }
+
+    @Test
+    void shouldContinueToNextPageUsingCursorAndKeepingPaymentIntentFilter() throws Exception {
+        String firstPageLastRefundId = "re_first_page_last";
+        respondToFirstRefundPage(firstPageLastRefundId);
+        stripeStub.respondTo("GET", REFUNDS_PATH,
+                Map.of("payment_intent", PAYMENT_INTENT_ID, "limit", "100", "starting_after", firstPageLastRefundId),
+                200, refundPage(false, lookupRefundJson(REFUND_INTENT_ID, PAYMENT_INTENT_ID,
+                        Map.of("paymentRefundId", paymentRefundId.toString()))));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).isPresent();
+        assertThat(retrievedRefund.orElseThrow().getId()).isEqualTo(REFUND_INTENT_ID);
+        var firstStripeRequest = stripeStub.awaitRequest();
+        var secondStripeRequest = stripeStub.awaitRequest();
+        assertThat(firstStripeRequest.queryParameters()).doesNotContainKey("starting_after");
+        assertThat(secondStripeRequest.queryParameters()).containsEntry("starting_after", firstPageLastRefundId)
+                .containsEntry("payment_intent", PAYMENT_INTENT_ID)
+                .containsEntry("limit", "100");
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnEmptyOnlyAfterEveryPageHasBeenChecked() throws Exception {
+        String firstPageLastRefundId = "re_first_page_last";
+        respondToFirstRefundPage(firstPageLastRefundId);
+        stripeStub.respondTo("GET", REFUNDS_PATH,
+                Map.of("payment_intent", PAYMENT_INTENT_ID, "limit", "100", "starting_after", firstPageLastRefundId),
+                200, refundPage(false, lookupRefundJson("re_second_page", PAYMENT_INTENT_ID,
+                        Map.of("paymentRefundId", UUID.randomUUID().toString()))));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).isEmpty();
+        assertThat(stripeStub.receivedRequests()).hasSize(2)
+                .allSatisfy(stripeRequest -> assertThat(stripeRequest.method()).isEqualTo("GET"));
+    }
+
+    @Test
+    void shouldStopPagingAsSoonAsMatchingRefundIsFound() throws Exception {
+        stripeStub.respondTo("GET", REFUNDS_PATH, 200, refundPage(true,
+                lookupRefundJson(REFUND_INTENT_ID, PAYMENT_INTENT_ID,
+                        Map.of("paymentRefundId", paymentRefundId.toString()))));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).isPresent();
+        assertThat(stripeStub.receivedRequests()).hasSize(1);
+    }
+
+    @Test
+    void shouldPropagateFirstPageFailureInsteadOfReportingRefundNotFound() throws Exception {
+        stripeStub.respondTo("GET", REFUNDS_PATH, 500,
+                "{\"error\":{\"type\":\"api_error\",\"message\":\"List unavailable.\"}}");
+
+        assertThatThrownBy(() -> stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString()))
+                .isInstanceOf(ApiException.class);
+
+        assertThat(stripeStub.awaitRequest().method()).isEqualTo("GET");
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @Test
+    void shouldPropagateNextPageFailureInsteadOfReportingRefundNotFound() throws Exception {
+        String firstPageLastRefundId = "re_first_page_last";
+        respondToFirstRefundPage(firstPageLastRefundId);
+        stripeStub.respondTo("GET", REFUNDS_PATH,
+                Map.of("payment_intent", PAYMENT_INTENT_ID, "limit", "100", "starting_after", firstPageLastRefundId),
+                500, "{\"error\":{\"type\":\"api_error\",\"message\":\"Next page unavailable.\"}}");
+
+        assertThatThrownBy(() -> stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString()))
+                .isInstanceOf(RuntimeException.class)
+                .hasCauseInstanceOf(ApiException.class);
+
+        assertThat(stripeStub.receivedRequests()).hasSize(2);
+    }
+
+    private void respondToFirstRefundPage(String lastRefundId) {
+        stripeStub.respondTo("GET", REFUNDS_PATH,
+                Map.of("payment_intent", PAYMENT_INTENT_ID, "limit", "100"), 200,
+                refundPage(true, lookupRefundJson(lastRefundId, PAYMENT_INTENT_ID,
+                        Map.of("paymentRefundId", UUID.randomUUID().toString()))));
+    }
+
+    private String lookupRefundJson(String providerRefundId, String paymentIntentId, Map<String, String> metadata) {
+        var objectMapper = new ObjectMapper();
+        var refundObject = objectMapper.createObjectNode();
+        refundObject.put("id", providerRefundId);
+        refundObject.put("object", "refund");
+        refundObject.put("payment_intent", paymentIntentId);
+        refundObject.put("amount", 1000);
+        refundObject.put("currency", "usd");
+        refundObject.put("status", "pending");
+        refundObject.set("metadata", objectMapper.valueToTree(metadata));
+        return refundObject.toString();
+    }
+
+    private String refundPage(boolean hasMore, String... refundObjects) {
+        return """
+                {"object":"list","data":[%s],"has_more":%s,"url":"/v1/refunds"}
+                """.formatted(String.join(",", refundObjects), hasMore);
     }
 
     private String refundResponseJson(String refundStatus, String refundReason) {

@@ -8,8 +8,11 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
 
 import java.util.UUID;
+import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +30,9 @@ import com.stripe.StripeClient;
 import com.stripe.exception.ApiConnectionException;
 import com.stripe.exception.ApiException;
 import com.stripe.model.Refund;
+import com.stripe.model.StripeCollection;
+import com.stripe.param.RefundListParams;
+import com.stripe.exception.InvalidRequestException;
 import com.stripe.net.RequestOptions;
 import com.stripe.param.RefundCreateParams;
 import com.stripe.service.RefundService;
@@ -44,6 +50,11 @@ class StripeRefundServiceTest {
     @Mock
     private RefundService refundService;
 
+    @Mock
+    private StripeCollection<Refund> stripeRefundCollection;
+
+    @Captor
+    ArgumentCaptor<RefundListParams> refundListParamsCaptor;
     @Captor
     ArgumentCaptor<RefundCreateParams> refundParamsCaptor;
     @Captor
@@ -206,6 +217,165 @@ class StripeRefundServiceTest {
                 .isSameAs(stripeApiFailure);
 
         verify(refundService).create(any(RefundCreateParams.class), any(RequestOptions.class));
+    }
+
+    @Test
+    void retrieveStripeRefund_WhenProviderReferenceExists_ShouldReturnSameRefund() throws Exception {
+        var expectedRefund = createPendingRefund();
+        mockRefundService();
+        when(refundService.retrieve(expectedRefund.getId())).thenReturn(expectedRefund);
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefund(expectedRefund.getId());
+
+        assertThat(retrievedRefund).containsSame(expectedRefund);
+        verify(refundService).retrieve(expectedRefund.getId());
+        verify(refundService, never()).list(any(RefundListParams.class));
+    }
+
+    @Test
+    void retrieveStripeRefund_WhenStripeCannotBeReached_ShouldPropagateOriginalException() throws Exception {
+        var connectionFailure = new ApiConnectionException("Refund lookup timed out.");
+        mockRefundService();
+        when(refundService.retrieve("re_missing")).thenThrow(connectionFailure);
+
+        assertThatThrownBy(() -> stripeRefundService.retrieveStripeRefund("re_missing"))
+                .isSameAs(connectionFailure);
+
+        verify(refundService).retrieve("re_missing");
+    }
+
+    @Test
+    void retrieveStripeRefund_WhenReferenceIsNotFound_ShouldPropagateStripeRejection() throws Exception {
+        var missingRefundFailure = new InvalidRequestException("Refund not found.", "id", "req_missing",
+                "resource_missing", 404, null);
+        mockRefundService();
+        when(refundService.retrieve("re_missing")).thenThrow(missingRefundFailure);
+
+        assertThatThrownBy(() -> stripeRefundService.retrieveStripeRefund("re_missing"))
+                .isSameAs(missingRefundFailure);
+
+        verify(refundService).retrieve("re_missing");
+    }
+
+    @Test
+    void retrieveStripeRefundFromMetadata_WhenMetadataMatches_ShouldFilterByPaymentAndReturnRefund() throws Exception {
+        var expectedRefund = createRefundWithMetadata("re_matching", Map.of("paymentRefundId", paymentRefundId.toString()));
+        mockRefundList(List.of(expectedRefund));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).containsSame(expectedRefund);
+        verify(refundService).list(refundListParamsCaptor.capture());
+        assertThat(refundListParamsCaptor.getValue().getPaymentIntent()).isEqualTo(PAYMENT_INTENT_ID);
+        assertThat(refundListParamsCaptor.getValue().getLimit()).isEqualTo(100L);
+    }
+
+    @Test
+    void retrieveStripeRefundFromMetadata_WhenRefundListIsEmpty_ShouldReturnEmpty() throws Exception {
+        mockRefundList(List.of());
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).isEmpty();
+        verify(refundService).list(any(RefundListParams.class));
+    }
+
+    @Test
+    void retrieveStripeRefundFromMetadata_WhenMetadataIsMissing_ShouldContinueToMatchingRefund() throws Exception {
+        var refundWithoutMetadata = createRefundWithMetadata("re_no_metadata", null);
+        var expectedRefund = createRefundWithMetadata("re_matching", Map.of("paymentRefundId", paymentRefundId.toString()));
+        mockRefundList(List.of(refundWithoutMetadata, expectedRefund));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).containsSame(expectedRefund);
+    }
+
+    @Test
+    void retrieveStripeRefundFromMetadata_WhenKeyIsMissing_ShouldContinueToMatchingRefund() throws Exception {
+        var refundWithoutKey = createRefundWithMetadata("re_other_key", Map.of("anotherKey", paymentRefundId.toString()));
+        var expectedRefund = createRefundWithMetadata("re_matching", Map.of("paymentRefundId", paymentRefundId.toString()));
+        mockRefundList(List.of(refundWithoutKey, expectedRefund));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).containsSame(expectedRefund);
+    }
+
+    @Test
+    void retrieveStripeRefundFromMetadata_WhenValueDiffers_ShouldContinueToMatchingRefund() throws Exception {
+        var anotherRefund = createRefundWithMetadata("re_other_value", Map.of("paymentRefundId", UUID.randomUUID().toString()));
+        var expectedRefund = createRefundWithMetadata("re_matching", Map.of("paymentRefundId", paymentRefundId.toString()));
+        mockRefundList(List.of(anotherRefund, expectedRefund));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).containsSame(expectedRefund);
+    }
+
+    @Test
+    void retrieveStripeRefundFromMetadata_WhenPaymentIntentDiffers_ShouldNotReturnUnrelatedRefund() throws Exception {
+        var unrelatedRefund = createRefundWithMetadata("re_other_payment", Map.of("paymentRefundId", paymentRefundId.toString()));
+        unrelatedRefund.setPaymentIntent("pi_another_payment");
+        mockRefundList(List.of(unrelatedRefund));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).isEmpty();
+    }
+
+    @Test
+    void retrieveStripeRefundFromMetadata_WhenNoMetadataMatches_ShouldReturnEmpty() throws Exception {
+        var anotherRefund = createRefundWithMetadata("re_other_refund", Map.of("paymentRefundId", UUID.randomUUID().toString()));
+        mockRefundList(List.of(anotherRefund));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).isEmpty();
+    }
+
+    @Test
+    void retrieveStripeRefundFromMetadata_WhenCustomKeyMatches_ShouldUseRequestedKey() throws Exception {
+        var expectedRefund = createRefundWithMetadata("re_custom_key", Map.of("localRefundId", paymentRefundId.toString()));
+        mockRefundList(List.of(expectedRefund));
+
+        var retrievedRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "localRefundId", paymentRefundId.toString());
+
+        assertThat(retrievedRefund).containsSame(expectedRefund);
+    }
+
+    @Test
+    void retrieveStripeRefundFromMetadata_WhenStripeListFails_ShouldPropagateOriginalException() throws Exception {
+        var stripeFailure = new ApiException("Refund lookup unavailable.", "req_lookup", "api_error", 500, null);
+        mockRefundService();
+        when(refundService.list(any(RefundListParams.class))).thenThrow(stripeFailure);
+
+        assertThatThrownBy(() -> stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString()))
+                .isSameAs(stripeFailure);
+
+        verify(refundService).list(any(RefundListParams.class));
+    }
+
+    private void mockRefundList(List<Refund> refunds) throws Exception {
+        mockRefundService();
+        when(refundService.list(any(RefundListParams.class))).thenReturn(stripeRefundCollection);
+        when(stripeRefundCollection.autoPagingIterable()).thenReturn(refunds);
+    }
+
+    private Refund createRefundWithMetadata(String providerRefundId, Map<String, String> metadata) {
+        var stripeRefund = createPendingRefund();
+        stripeRefund.setId(providerRefundId);
+        stripeRefund.setMetadata(metadata);
+        return stripeRefund;
     }
 
     private void mockRefundService() {

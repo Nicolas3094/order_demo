@@ -1,5 +1,6 @@
 package com.orders.messages.orders_demo.app.payment.internal.provider.stripe;
 
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -8,8 +9,10 @@ import org.springframework.util.StringUtils;
 import com.stripe.StripeClient;
 import com.stripe.exception.StripeException;
 import com.stripe.model.Refund;
+import com.stripe.model.StripeCollection;
 import com.stripe.net.RequestOptions;
 import com.stripe.param.RefundCreateParams;
+import com.stripe.param.RefundListParams;
 
 /**
  * Sends full refund requests to Stripe using the original PaymentIntent.
@@ -68,7 +71,6 @@ public class StripeRefundService {
         var requestOptions = RequestOptions.builder()
                 .setIdempotencyKey("refund:" + paymentRefundId)
                 .build();
-
         return stripeClient.v1()
                 .refunds()
                 .create(builder.build(), requestOptions);
@@ -88,6 +90,31 @@ public class StripeRefundService {
     public Refund createRefund(UUID paymentRefundId, String paymentIntentId)
             throws StripeException {
         return createRefund(paymentRefundId, paymentIntentId, null);
+    }
+
+    public Optional<Refund> retrieveStripeRefund(String providerRefundId) throws StripeException {
+        return Optional.of(stripeClient.v1().refunds().retrieve(providerRefundId));
+    }
+
+    public Optional<Refund> retrieveStripeRefundFromMetadata(String providerPaymentRef, String metadataKey,
+            String metadataValue)
+            throws StripeException {
+        StripeCollection<Refund> refunds = stripeClient.v1()
+                .refunds()
+                .list(RefundListParams.builder()
+                        .setPaymentIntent(providerPaymentRef)
+                        .setLimit(100L)
+                        .build());
+
+        for (var refund : refunds.autoPagingIterable()) {
+            if (refund.getMetadata() != null
+                    && refund.getPaymentIntent().equals(providerPaymentRef)
+                    && refund.getMetadata().containsKey(metadataKey)
+                    && metadataValue.equals(refund.getMetadata().get(metadataKey))) {
+                return Optional.of(refund);
+            }
+        }
+        return Optional.empty();
     }
 
 }

@@ -22,6 +22,7 @@ public final class StripeHttpStub implements AutoCloseable {
 
     private final HttpServer server;
     private final Map<Route, StubResponse> responses = new ConcurrentHashMap<>();
+    private final Map<QueryRoute, StubResponse> queryResponses = new ConcurrentHashMap<>();
     private final BlockingQueue<StripeRequest> requests = new LinkedBlockingQueue<>();
 
     public StripeHttpStub() throws IOException {
@@ -37,12 +38,19 @@ public final class StripeHttpStub implements AutoCloseable {
     /** Clears configured responses and recorded requests between tests. */
     public void reset() {
         responses.clear();
+        queryResponses.clear();
         requests.clear();
     }
 
     /** Configures a JSON response for an exact HTTP method and path. */
     public void respondTo(String method, String path, int status, String jsonBody) {
         responses.put(new Route(method, path), new StubResponse(status, jsonBody, false));
+    }
+
+    /** Configures a response for an exact method, path and set of query parameters. */
+    public void respondTo(String method, String path, Map<String, String> queryParameters, int status, String jsonBody) {
+        queryResponses.put(new QueryRoute(method, path, Map.copyOf(queryParameters)),
+                new StubResponse(status, jsonBody, false));
     }
 
     /** Drops matching connections until a response replaces this rule or the server is reset. */
@@ -80,8 +88,10 @@ public final class StripeHttpStub implements AutoCloseable {
                     exchange.getRequestHeaders().getFirst("Idempotency-Key"), requestBody,
                     decodeForm(requestBody),
                     decodeForm(exchange.getRequestURI().getRawQuery())));
-            var response = responses.getOrDefault(new Route(method, path),
+            var defaultResponse = responses.getOrDefault(new Route(method, path),
                     new StubResponse(501, "{\"error\":{\"message\":\"Unconfigured Stripe test request\"}}", false));
+            var response = queryResponses.getOrDefault(
+                    new QueryRoute(method, path, decodeForm(exchange.getRequestURI().getRawQuery())), defaultResponse);
             if (response.disconnect()) {
                 return;
             }
@@ -109,6 +119,9 @@ public final class StripeHttpStub implements AutoCloseable {
 
     public record StripeRequest(String method, String path, String authorization, String idempotencyKey,
             String body, Map<String, String> form, Map<String, String> queryParameters) {
+    }
+
+    private record QueryRoute(String method, String path, Map<String, String> queryParameters) {
     }
 
     private record Route(String method, String path) {
