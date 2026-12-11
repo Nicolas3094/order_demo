@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -68,7 +67,8 @@ class PaymentCancellationServiceTest {
 
     @ParameterizedTest
     @EnumSource(value = PaymentStatus.class, names = { "CREATED", "PROCESSING" })
-    void cancelPayment_WhenPaymentIsOpen_ShouldConfirmProviderCancellationBeforeLocalTransition(PaymentStatus paymentStatus) {
+    void cancelPayment_WhenPaymentIsOpen_ShouldConfirmProviderCancellationBeforeLocalTransition(
+            PaymentStatus paymentStatus) {
         var persistedPayment = createPaymentAttempt(paymentStatus, PaymentProvider.STRIPE);
         var cancelledPaymentResponse = createCancelledPaymentResponse();
         when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
@@ -78,9 +78,11 @@ class PaymentCancellationServiceTest {
         var paymentResponse = paymentCancellationService.cancelPayment(orderId, paymentId);
 
         assertThat(paymentResponse).isSameAs(cancelledPaymentResponse);
-        var cancellationOperations = inOrder(cancelProviderGatewayResolver, cancelProviderGateway, paymentAttemptTransitionService);
+        var cancellationOperations = inOrder(cancelProviderGatewayResolver, cancelProviderGateway,
+                paymentAttemptTransitionService);
         cancellationOperations.verify(cancelProviderGatewayResolver).resolve(PaymentProvider.STRIPE);
-        cancellationOperations.verify(cancelProviderGateway).cancelRequest(new CancelProviderRequest(paymentId, CHECKOUT_ID));
+        cancellationOperations.verify(cancelProviderGateway)
+                .cancelRequest(new CancelProviderRequest(paymentId, CHECKOUT_ID));
         cancellationOperations.verify(paymentAttemptTransitionService).markAsCancelled(orderId, paymentId);
         assertThat(persistedPayment.getStatus()).isEqualTo(paymentStatus);
     }
@@ -118,7 +120,8 @@ class PaymentCancellationServiceTest {
     void cancelPayment_WhenPaymentIsMissing_ShouldRejectWithoutEffects() {
         when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.empty());
 
-        Throwable cancellationFailure = catchThrowable(() -> paymentCancellationService.cancelPayment(orderId, paymentId));
+        Throwable cancellationFailure = catchThrowable(
+                () -> paymentCancellationService.cancelPayment(orderId, paymentId));
 
         assertThat(cancellationFailure).isInstanceOf(PaymentNotFoundException.class);
         verifyNoInteractions(cancelProviderGatewayResolver, cancelProviderGateway, paymentAttemptTransitionService);
@@ -130,7 +133,8 @@ class PaymentCancellationServiceTest {
         UUID anotherOrderId = UUID.randomUUID();
         when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
 
-        Throwable cancellationFailure = catchThrowable(() -> paymentCancellationService.cancelPayment(anotherOrderId, paymentId));
+        Throwable cancellationFailure = catchThrowable(
+                () -> paymentCancellationService.cancelPayment(anotherOrderId, paymentId));
 
         assertThat(cancellationFailure).isInstanceOf(PaymentNotFoundException.class);
         verifyNoInteractions(cancelProviderGatewayResolver, cancelProviderGateway, paymentAttemptTransitionService);
@@ -142,7 +146,8 @@ class PaymentCancellationServiceTest {
         var persistedPayment = createPaymentAttempt(paymentStatus, PaymentProvider.STRIPE);
         when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
 
-        Throwable cancellationFailure = catchThrowable(() -> paymentCancellationService.cancelPayment(orderId, paymentId));
+        Throwable cancellationFailure = catchThrowable(
+                () -> paymentCancellationService.cancelPayment(orderId, paymentId));
 
         assertThat(cancellationFailure).isInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Closed payments cannot be cancelled.");
@@ -157,7 +162,8 @@ class PaymentCancellationServiceTest {
         ReflectionTestUtils.setField(persistedPayment, "providerCheckoutId", checkoutId);
         when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
 
-        Throwable cancellationFailure = catchThrowable(() -> paymentCancellationService.cancelPayment(orderId, paymentId));
+        Throwable cancellationFailure = catchThrowable(
+                () -> paymentCancellationService.cancelPayment(orderId, paymentId));
 
         assertThat(cancellationFailure).isInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Payment cancellation requires confirmation of the provider checkout.");
@@ -171,7 +177,8 @@ class PaymentCancellationServiceTest {
         when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
         when(cancelProviderGatewayResolver.resolve(PaymentProvider.PAYPAL)).thenThrow(unsupportedProviderFailure);
 
-        Throwable cancellationFailure = catchThrowable(() -> paymentCancellationService.cancelPayment(orderId, paymentId));
+        Throwable cancellationFailure = catchThrowable(
+                () -> paymentCancellationService.cancelPayment(orderId, paymentId));
 
         assertThat(cancellationFailure).isSameAs(unsupportedProviderFailure);
         verifyNoInteractions(cancelProviderGateway, paymentAttemptTransitionService);
@@ -183,9 +190,11 @@ class PaymentCancellationServiceTest {
         var providerFailure = new PaymentProviderException("Cannot cancel provider payment.");
         when(paymentAttemptRepository.findById(paymentId)).thenReturn(Optional.of(persistedPayment));
         when(cancelProviderGatewayResolver.resolve(PaymentProvider.STRIPE)).thenReturn(cancelProviderGateway);
-        doThrow(providerFailure).when(cancelProviderGateway).cancelRequest(new CancelProviderRequest(paymentId, CHECKOUT_ID));
+        doThrow(providerFailure).when(cancelProviderGateway)
+                .cancelRequest(new CancelProviderRequest(paymentId, CHECKOUT_ID));
 
-        Throwable cancellationFailure = catchThrowable(() -> paymentCancellationService.cancelPayment(orderId, paymentId));
+        Throwable cancellationFailure = catchThrowable(
+                () -> paymentCancellationService.cancelPayment(orderId, paymentId));
 
         assertThat(cancellationFailure).isSameAs(providerFailure);
         assertThat(persistedPayment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
@@ -208,9 +217,11 @@ class PaymentCancellationServiceTest {
         assertThat(firstFailure).isSameAs(localFailure);
         assertThat(retriedPaymentResponse).isSameAs(cancelledPaymentResponse);
         var cancellationOperations = inOrder(cancelProviderGateway, paymentAttemptTransitionService);
-        cancellationOperations.verify(cancelProviderGateway).cancelRequest(new CancelProviderRequest(paymentId, CHECKOUT_ID));
+        cancellationOperations.verify(cancelProviderGateway)
+                .cancelRequest(new CancelProviderRequest(paymentId, CHECKOUT_ID));
         cancellationOperations.verify(paymentAttemptTransitionService).markAsCancelled(orderId, paymentId);
-        cancellationOperations.verify(cancelProviderGateway).cancelRequest(new CancelProviderRequest(paymentId, CHECKOUT_ID));
+        cancellationOperations.verify(cancelProviderGateway)
+                .cancelRequest(new CancelProviderRequest(paymentId, CHECKOUT_ID));
         cancellationOperations.verify(paymentAttemptTransitionService).markAsCancelled(orderId, paymentId);
     }
 
@@ -220,11 +231,13 @@ class PaymentCancellationServiceTest {
         TransactionSynchronizationManager.setActualTransactionActive(true);
 
         try {
-            Throwable cancellationFailure = catchThrowable(() -> paymentCancellationService.cancelPayment(orderId, paymentId));
+            Throwable cancellationFailure = catchThrowable(
+                    () -> paymentCancellationService.cancelPayment(orderId, paymentId));
 
             assertThat(cancellationFailure).isInstanceOf(IllegalStateException.class)
                     .hasMessage("Payment cancellation must run outside a database transaction.");
-            verifyNoInteractions(paymentAttemptRepository, cancelProviderGatewayResolver, cancelProviderGateway, paymentAttemptTransitionService);
+            verifyNoInteractions(paymentAttemptRepository, cancelProviderGatewayResolver, cancelProviderGateway,
+                    paymentAttemptTransitionService);
         } finally {
             TransactionSynchronizationManager.setActualTransactionActive(originalTransactionState);
         }

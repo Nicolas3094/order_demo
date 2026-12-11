@@ -15,7 +15,6 @@ import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import com.orders.messages.orders_demo.app.StripeHttpStub;
 import com.orders.messages.orders_demo.app.StripeHttpTestConfiguration;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutRequest;
 import com.stripe.StripeClient;
 import com.stripe.exception.InvalidRequestException;
 

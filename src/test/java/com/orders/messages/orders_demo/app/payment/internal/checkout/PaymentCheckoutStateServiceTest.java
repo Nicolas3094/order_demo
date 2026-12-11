@@ -31,7 +31,6 @@ import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
-import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderGateway;
 import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderGatewayResolver;
 import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderPolicy;
@@ -88,10 +87,12 @@ class PaymentCheckoutStateServiceTest {
 
     @ParameterizedTest
     @CsvSource({ "0,true", "7199,true", "7200,false", "82800,false", "-1,false" })
-    void findRecoverableCheckout_WhenProviderWindowDiffers_ShouldUseItsOwnWindow(long ageInSeconds, boolean recoverable) {
+    void findRecoverableCheckout_WhenProviderWindowDiffers_ShouldUseItsOwnWindow(long ageInSeconds,
+            boolean recoverable) {
         var payment = createPayment(PaymentStatus.PROCESSING);
         var policy = createPolicy();
-        var storedRequest = createStoredRequest(payment, policy.prepareRequest(paymentId, payment.getAmount(), payment.getCurrency()),
+        var storedRequest = createStoredRequest(payment,
+                policy.prepareRequest(paymentId, payment.getAmount(), payment.getCurrency()),
                 policy, NOW.minusSeconds(ageInSeconds));
         when(paymentRepository.findById(paymentId)).thenReturn(Optional.of(payment));
         when(checkoutGatewayResolver.find(PaymentProvider.PAYPAL)).thenReturn(Optional.of(checkoutGateway));
@@ -109,7 +110,8 @@ class PaymentCheckoutStateServiceTest {
     void findRecoverableCheckout_WhenRequestVersionChanges_ShouldLeaveRequestUnchanged(String changedField) {
         var payment = createPayment(PaymentStatus.PROCESSING);
         var policy = createPolicy();
-        var storedRequest = createStoredRequest(payment, policy.prepareRequest(paymentId, payment.getAmount(), payment.getCurrency()), policy, NOW);
+        var storedRequest = createStoredRequest(payment,
+                policy.prepareRequest(paymentId, payment.getAmount(), payment.getCurrency()), policy, NOW);
         ReflectionTestUtils.setField(storedRequest, changedField, incompatibleVersionValue(changedField));
         when(paymentRepository.findById(paymentId)).thenReturn(Optional.of(payment));
         when(checkoutGatewayResolver.find(PaymentProvider.PAYPAL)).thenReturn(Optional.of(checkoutGateway));
@@ -148,7 +150,8 @@ class PaymentCheckoutStateServiceTest {
         when(checkoutGatewayResolver.resolve(PaymentProvider.PAYPAL)).thenReturn(checkoutGateway);
         when(checkoutGateway.policy()).thenReturn(policy);
 
-        Throwable preparationFailure = catchThrowable(() -> checkoutStateService.prepareCheckout(orderId, paymentId, PaymentProvider.PAYPAL));
+        Throwable preparationFailure = catchThrowable(
+                () -> checkoutStateService.prepareCheckout(orderId, paymentId, PaymentProvider.PAYPAL));
 
         assertThat(preparationFailure).isInstanceOf(IllegalStateException.class);
         verifyNoInteractions(paymentTransitionService);
@@ -175,7 +178,8 @@ class PaymentCheckoutStateServiceTest {
                 .build();
     }
 
-    private PaymentCheckoutRequestEntity createStoredRequest(PaymentAttemptEntity payment, CheckoutProviderRequest request,
+    private PaymentCheckoutRequestEntity createStoredRequest(PaymentAttemptEntity payment,
+            CheckoutProviderRequest request,
             CheckoutProviderPolicy policy, Instant preparedAt) {
         var storedRequest = new PaymentCheckoutRequestEntity(payment, request, preparedAt, policy);
         ReflectionTestUtils.setField(storedRequest, "paymentId", paymentId);
