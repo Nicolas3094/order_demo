@@ -1,0 +1,105 @@
+package com.orders.messages.orders_demo.app.payment.internal.provider.stripe;
+
+import java.math.BigDecimal;
+import java.util.Objects;
+
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.util.StringUtils;
+
+import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
+import com.orders.messages.orders_demo.app.payment.api.RefundStatus;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
+import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderGateway;
+import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderLookup;
+import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderResult;
+import com.stripe.StripeClient;
+import com.stripe.exception.StripeException;
+import com.stripe.model.Refund;
+
+/** Reads existing Stripe refunds without creating operations or changing local state. */
+@Component
+public class StripeRefundProviderGateway implements RefundProviderGateway {
+    private final StripeClient stripeClient;
+    private final StripeAmountConverter stripeAmountConverter;
+
+    public StripeRefundProviderGateway(StripeClient stripeClient, StripeAmountConverter stripeAmountConverter) {
+        this.stripeClient = stripeClient;
+        this.stripeAmountConverter = stripeAmountConverter;
+    }
+
+    /**
+     * Retrieves a known refund and checks its references, amount and currency.
+     * Missing data, mismatches and unsupported statuses produce UNKNOWN.
+     * Provider request failures are reported as exceptions, never as a failed refund.
+     *
+     * @param refundLookup local values expected for the provider refund
+     * @return confirmed provider data, or UNKNOWN when no reliable result is available
+     * @throws NullPointerException if the lookup is null
+     * @throws IllegalStateException if a database transaction is active
+     * @throws InvalidPaymentStateException if the requested provider is not Stripe
+     * @throws PaymentProviderException if the Stripe request fails
+     */
+    @Override
+    public RefundProviderResult lookupRefund(RefundProviderLookup refundLookup) {
+        Objects.requireNonNull(refundLookup, "Refund lookup is required.");
+
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Refund provider lookup must run outside a database transaction.");
+        }
+        if (refundLookup.provider() != PaymentProvider.STRIPE) {
+            throw new InvalidPaymentStateException("Refund lookup is currently supported only for STRIPE.");
+        }
+        if (!hasExpectedRefundData(refundLookup)) {
+            return unknownResult();
+        }
+
+        try {
+            var stripeRefund = stripeClient.v1().refunds().retrieve(refundLookup.providerRefundId());
+            if (!matchesExpectedRefund(refundLookup, stripeRefund)) {
+                return unknownResult();
+            }
+
+            var refundStatus = RefundStatus.getFromName(stripeRefund.getStatus());
+            if (refundStatus == RefundStatus.UNKNOWN || refundStatus == RefundStatus.CREATED
+                    || (refundStatus == RefundStatus.FAILED && !StringUtils.hasText(stripeRefund.getFailureReason()))) {
+                return unknownResult();
+            }
+
+            BigDecimal refundAmount = stripeAmountConverter.toMajorUnits(stripeRefund.getAmount(), refundLookup.currency().getName());
+            return new RefundProviderResult(refundStatus, stripeRefund.getId(), stripeRefund.getPaymentIntent(),
+                    refundAmount, refundLookup.currency(), stripeRefund.getFailureReason());
+        } catch (StripeException providerFailure) {
+            throw new PaymentProviderException("Cannot reconcile Stripe refund.", providerFailure);
+        }
+    }
+
+    /** Checks that the local snapshot contains enough data for a safe comparison. */
+    private boolean hasExpectedRefundData(RefundProviderLookup refundLookup) {
+        return StringUtils.hasText(refundLookup.providerRefundId())
+                && StringUtils.hasText(refundLookup.providerPaymentRef())
+                && refundLookup.amount() != null
+                && refundLookup.amount().signum() > 0
+                && refundLookup.currency() != null
+                && refundLookup.currency() != Currency.UNKNOWN;
+    }
+
+    /** Checks provider data before allowing it to become a confirmed result. */
+    private boolean matchesExpectedRefund(RefundProviderLookup refundLookup, Refund stripeRefund) {
+        return stripeRefund != null
+                && refundLookup.providerRefundId().equals(stripeRefund.getId())
+                && refundLookup.providerPaymentRef().equals(stripeRefund.getPaymentIntent())
+                && stripeRefund.getAmount() != null
+                && stripeRefund.getAmount() > 0
+                && refundLookup.currency().getName().equalsIgnoreCase(stripeRefund.getCurrency())
+                && stripeAmountConverter.toMajorUnits(stripeRefund.getAmount(), refundLookup.currency().getName())
+                        .compareTo(refundLookup.amount()) == 0;
+    }
+
+    /** Returns no confirmed outcome; callers must leave their local entities unchanged. */
+    private RefundProviderResult unknownResult() {
+        return new RefundProviderResult(RefundStatus.UNKNOWN, null, null, null, null, null);
+    }
+}
