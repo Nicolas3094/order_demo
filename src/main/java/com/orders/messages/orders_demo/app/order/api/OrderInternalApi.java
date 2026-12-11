@@ -62,6 +62,8 @@ public interface OrderInternalApi {
      */
     void markAsRefunded(UUID orderId);
 
+    void restorePaidAfterRefundFailure(UUID orderId);
+
     /**
      * Retrieves the order data for payment processing.
      *

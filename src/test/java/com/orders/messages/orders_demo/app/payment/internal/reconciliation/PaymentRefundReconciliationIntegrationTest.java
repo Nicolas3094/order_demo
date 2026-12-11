@@ -117,7 +117,7 @@ class PaymentRefundReconciliationIntegrationTest extends PostgresContainer {
 
     @ParameterizedTest
     @EnumSource(value = RefundStatus.class, names = { "PENDING", "REQUIRES_ACTION" })
-    void shouldConfirmSucceededRefund_WhenWebhooCANCELLEDkWasNotReceived(RefundStatus initialStatus) {
+    void shouldConfirmSucceededRefundAndMarkOrderRefundedWhenWebhookWasNotReceived(RefundStatus initialStatus) {
         UUID refundId = persistRefundFlow(initialStatus, DUE_AGE);
         var refund = readRefund(refundId);
         respondToLookup(
@@ -131,7 +131,7 @@ class PaymentRefundReconciliationIntegrationTest extends PostgresContainer {
         var persistedRefund = readRefund(refundId);
         assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertOnlyLookupWasSent(persistedRefund.getProviderRefundId());
-        assertOriginalPaymentAndOrderUnchanged(persistedRefund.getPaymentAttempt().getId(),
+        assertOriginalPaymentAndRefundedOrder(persistedRefund.getPaymentAttempt().getId(),
                 persistedRefund.getPaymentAttempt().getOrderId());
     }
 
@@ -393,7 +393,7 @@ class PaymentRefundReconciliationIntegrationTest extends PostgresContainer {
         assertThat(stripeStub.receivedRequests())
                 .anySatisfy(stripeRequest -> assertThat(stripeRequest.queryParameters()).containsEntry("payment_intent",
                         refund.getProviderPaymentRef()));
-        assertOriginalPaymentAndOrderUnchanged(
+        assertOriginalPaymentAndRefundedOrder(
                 refund.getPaymentAttempt().getId(), refund.getPaymentAttempt().getOrderId());
     }
 
@@ -421,7 +421,7 @@ class PaymentRefundReconciliationIntegrationTest extends PostgresContainer {
                     .containsEntry("metadata[paymentRefundId]", refundId.toString())
                     .containsEntry("payment_intent", refund.getProviderPaymentRef());
         });
-        assertOriginalPaymentAndOrderUnchanged(
+        assertOriginalPaymentAndRefundedOrder(
                 refund.getPaymentAttempt().getId(), refund.getPaymentAttempt().getOrderId());
     }
 
@@ -497,7 +497,7 @@ class PaymentRefundReconciliationIntegrationTest extends PostgresContainer {
             assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
             assertThat(stripeStub.receivedRequests()).isNotEmpty()
                     .allSatisfy(stripeRequest -> assertThat(stripeRequest.method()).isEqualTo("GET"));
-            assertOriginalPaymentAndOrderUnchanged(
+            assertOriginalPaymentAndRefundedOrder(
                     persistedRefund.getPaymentAttempt().getId(), persistedRefund.getPaymentAttempt().getOrderId());
         } finally {
             reconciliationStart.countDown();
@@ -627,13 +627,21 @@ class PaymentRefundReconciliationIntegrationTest extends PostgresContainer {
     }
 
     private void assertOriginalPaymentAndOrderUnchanged(UUID paymentId, UUID orderId) {
+        assertOriginalPaymentAndOrderState(paymentId, orderId, OrderStatus.PAID);
+    }
+
+    private void assertOriginalPaymentAndRefundedOrder(UUID paymentId, UUID orderId) {
+        assertOriginalPaymentAndOrderState(paymentId, orderId, OrderStatus.REFUNDED);
+    }
+
+    private void assertOriginalPaymentAndOrderState(UUID paymentId, UUID orderId, OrderStatus expectedOrderStatus) {
         transactionTemplate.executeWithoutResult(transactionStatus -> {
             entityManager.clear();
             var paymentAttempt = paymentAttemptRepository.findById(paymentId).orElseThrow();
             var order = orderRepository.findById(orderId).orElseThrow();
             assertThat(paymentAttempt.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
             assertThat(paymentAttempt.getAmount()).isEqualByComparingTo("246.00");
-            assertThat(order.getStatus()).isEqualTo(OrderStatus.PAID);
+            assertThat(order.getStatus()).isEqualTo(expectedOrderStatus);
             assertThat(order.getAmountTotal()).isEqualByComparingTo("246.00");
         });
     }

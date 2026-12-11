@@ -115,8 +115,18 @@ public class OrderInternalApiImpl implements OrderInternalApi {
         orderRepository.save(order);
     }
 
+    @Override
+    @Transactional
+    public void restorePaidAfterRefundFailure(UUID orderId) {
+
+        OrderEntity order = getOrder(orderId);
+
+        order.restorePaidAfterRefundFailure();
+
+        orderRepository.save(order);
+    }
+
     private OrderEntity getOrder(UUID id) {
         return orderRepository.findById(id).orElseThrow(() -> new OrderNotFoundException(id));
     }
-
 }

@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -33,6 +34,34 @@ public class OrderEntityTest {
                 .customerId(UUID.randomUUID())
                 .currency(Currency.MXN)
                 .build();
+    }
+
+    @Test
+    void restorePaidAfterRefundFailure_WhenOrderIsRefunded_ShouldRestorePaidStatus() {
+        fakeOrder.paymentInProgress();
+        fakeOrder.markAsPaid();
+        fakeOrder.refund();
+        BigDecimal originalTotal = fakeOrder.getAmountTotal();
+
+        fakeOrder.restorePaidAfterRefundFailure();
+
+        assertEquals(OrderStatus.PAID, fakeOrder.getStatus());
+        assertEquals(originalTotal, fakeOrder.getAmountTotal());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = "REFUNDED", mode = EnumSource.Mode.EXCLUDE)
+    void restorePaidAfterRefundFailure_WhenOrderIsNotRefunded_ShouldRejectWithoutChangingState(OrderStatus orderStatus) {
+        var order = OrderEntity.builder()
+                .customerId(UUID.randomUUID())
+                .currency(Currency.MXN)
+                .status(orderStatus)
+                .build();
+
+        var restoreFailure = assertThrows(InvalidOrderStateException.class, order::restorePaidAfterRefundFailure);
+
+        assertEquals("Can only restore from refunded orders.", restoreFailure.getMessage());
+        assertEquals(orderStatus, order.getStatus());
     }
 
     @Test

@@ -22,6 +22,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.orders.messages.orders_demo.app.PostgresContainer;
+import com.orders.messages.orders_demo.app.order.OrderInternalApiImpl;
+import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
@@ -42,7 +44,7 @@ import jakarta.persistence.EntityManager;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import(PaymentRefundTransitionService.class)
+@Import({ PaymentRefundTransitionService.class, OrderInternalApiImpl.class })
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class PaymentRefundTransitionServiceIntegrationTest extends PostgresContainer {
     private static final String PAYMENT_REFERENCE = "original-payment";
@@ -189,7 +191,7 @@ class PaymentRefundTransitionServiceIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    void shouldApplyGeneralResultForAnotherProviderAndKeepOriginalPaymentAndOrderUnchanged() {
+    void shouldConfirmRefundAndMarkOrderRefundedWithoutChangingOriginalPayment() {
         var refundResult = new RefundProviderResult(RefundStatus.SUCCEEDED, PROVIDER_REFUND_ID, PAYMENT_REFERENCE,
                 new BigDecimal("246.0000"), Currency.MXN, null);
 
@@ -204,7 +206,7 @@ class PaymentRefundTransitionServiceIntegrationTest extends PostgresContainer {
         assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertThat(persistedRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
         assertThat(persistedRefund.getFailureReason()).isNull();
-        assertOriginalPaymentAndOrderUnchanged();
+        assertOriginalPaymentAndOrderState(OrderStatus.REFUNDED);
     }
 
     @ParameterizedTest
@@ -224,7 +226,7 @@ class PaymentRefundTransitionServiceIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    void shouldPersistConfirmedFailureAfterRefundSucceeded() {
+    void shouldReturnOrderToPaidWhenSucceededRefundLaterFails() {
         markRefundAsSucceeded();
         var refundBeforeNotification = readRefund();
         var refundResult = createRefundResult(RefundStatus.FAILED);
@@ -289,10 +291,118 @@ class PaymentRefundTransitionServiceIntegrationTest extends PostgresContainer {
         assertPersistedRefundUnchanged(refundBeforeNotification);
     }
 
+    @Test
+    void shouldAcceptTwoSuccessNotificationsWithoutChangingRefundOrOrderTwice() {
+        var refundResult = createRefundResult(RefundStatus.SUCCEEDED);
+        paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var refundBeforeRepeat = readRefund();
+        var orderBeforeRepeat = readOrder();
+
+        Throwable repeatedNotificationFailure = catchThrowable(
+                () -> paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId));
+
+        assertThat(repeatedNotificationFailure).isNull();
+        assertSucceededRefundUnchanged(refundBeforeRepeat);
+        var persistedOrder = readOrder();
+        assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.REFUNDED);
+        assertThat(persistedOrder.getVersion()).isEqualTo(orderBeforeRepeat.getVersion());
+        assertThat(persistedOrder.getUpdatedAt()).isEqualTo(orderBeforeRepeat.getUpdatedAt());
+    }
+
+    @Test
+    void shouldRollBackRefundWhenOrderCannotBeMarkedRefunded() {
+        transactionTemplate.executeWithoutResult(status -> {
+            entityManager.createQuery("update OrderEntity orderEntity set orderEntity.status = :status where orderEntity.id = :orderId")
+                    .setParameter("status", OrderStatus.CANCELLED)
+                    .setParameter("orderId", orderId)
+                    .executeUpdate();
+            entityManager.clear();
+        });
+        var refundBeforeNotification = readRefund();
+        var orderBeforeNotification = readOrder();
+        var refundResult = createRefundResult(RefundStatus.SUCCEEDED);
+
+        Throwable transitionFailure = catchThrowable(
+                () -> paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId));
+
+        assertThat(transitionFailure).isInstanceOf(InvalidOrderStateException.class);
+        var persistedRefund = readRefund();
+        assertThat(persistedRefund.getStatus()).isEqualTo(refundBeforeNotification.getStatus());
+        assertThat(persistedRefund.getProviderRefundId()).isEqualTo(refundBeforeNotification.getProviderRefundId());
+        assertThat(persistedRefund.getVersion()).isEqualTo(refundBeforeNotification.getVersion());
+        assertThat(persistedRefund.getUpdatedAt()).isEqualTo(refundBeforeNotification.getUpdatedAt());
+        assertThat(readOrder().getVersion()).isEqualTo(orderBeforeNotification.getVersion());
+        assertOriginalPaymentAndOrderState(OrderStatus.CANCELLED);
+    }
+
+    private OrderEntity readOrder() {
+        return transactionTemplate.execute(status -> {
+            entityManager.clear();
+            return orderRepository.findById(orderId).orElseThrow();
+        });
+    }
+
+    @Test
+    void shouldKeepPaidOrderUnchangedWhenPendingRefundFails() {
+        var orderBeforeFailure = readOrder();
+        var refundResult = createRefundResult(RefundStatus.FAILED);
+
+        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+
+        assertThat(paymentRefundResponse.status()).isEqualTo(RefundStatus.FAILED);
+        assertThat(readRefund().getFailureReason()).isEqualTo("declined");
+        var persistedOrder = readOrder();
+        assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.PAID);
+        assertThat(persistedOrder.getVersion()).isEqualTo(orderBeforeFailure.getVersion());
+        assertThat(persistedOrder.getUpdatedAt()).isEqualTo(orderBeforeFailure.getUpdatedAt());
+    }
+
+    @Test
+    void shouldRestoreOrderOnceWhenFailureAfterSuccessIsRepeated() {
+        markRefundAsSucceeded();
+        var refundResult = createRefundResult(RefundStatus.FAILED);
+        paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var refundBeforeRepeat = readRefund();
+        var orderBeforeRepeat = readOrder();
+
+        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+
+        assertThat(paymentRefundResponse.status()).isEqualTo(RefundStatus.FAILED);
+        var persistedRefund = readRefund();
+        assertThat(persistedRefund.getVersion()).isEqualTo(refundBeforeRepeat.getVersion());
+        assertThat(persistedRefund.getUpdatedAt()).isEqualTo(refundBeforeRepeat.getUpdatedAt());
+        var persistedOrder = readOrder();
+        assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.PAID);
+        assertThat(persistedOrder.getVersion()).isEqualTo(orderBeforeRepeat.getVersion());
+        assertThat(persistedOrder.getUpdatedAt()).isEqualTo(orderBeforeRepeat.getUpdatedAt());
+    }
+
+    @Test
+    void shouldRollBackOrderRestorationWhenFailedRefundHasInvalidFailureDetails() {
+        markRefundAsSucceeded();
+        var refundBeforeFailure = readRefund();
+        var orderBeforeFailure = readOrder();
+        var refundResult = new RefundProviderResult(RefundStatus.FAILED, PROVIDER_REFUND_ID, PAYMENT_REFERENCE,
+                new BigDecimal("246.00"), Currency.MXN, null);
+
+        Throwable transitionFailure = catchThrowable(
+                () -> paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId));
+
+        assertThat(transitionFailure).isInstanceOf(NullPointerException.class)
+                .hasMessage("Refund failure reason is required.");
+        assertSucceededRefundUnchanged(refundBeforeFailure);
+        var persistedOrder = readOrder();
+        assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.REFUNDED);
+        assertThat(persistedOrder.getVersion()).isEqualTo(orderBeforeFailure.getVersion());
+        assertThat(persistedOrder.getUpdatedAt()).isEqualTo(orderBeforeFailure.getUpdatedAt());
+    }
+
     private void markRefundAsSucceeded() {
         transactionTemplate.executeWithoutResult(transactionStatus -> {
             var persistedRefund = paymentRefundRepository.findById(paymentRefundId).orElseThrow();
             persistedRefund.markAsSucceeded(PROVIDER_REFUND_ID);
+            var persistedOrder = orderRepository.findById(orderId).orElseThrow();
+            persistedOrder.refund();
         });
     }
 
@@ -306,7 +416,7 @@ class PaymentRefundTransitionServiceIntegrationTest extends PostgresContainer {
         assertThat(persistedRefund.getCreatedAt()).isEqualTo(refundBeforeNotification.getCreatedAt());
         assertThat(persistedRefund.getUpdatedAt()).isEqualTo(refundBeforeNotification.getUpdatedAt());
         assertThat(persistedRefund.getVersion()).isEqualTo(refundBeforeNotification.getVersion());
-        assertOriginalPaymentAndOrderUnchanged();
+        assertOriginalPaymentAndOrderState(OrderStatus.REFUNDED);
     }
 
     private PaymentRefundEntity readRefund() {
@@ -329,11 +439,15 @@ class PaymentRefundTransitionServiceIntegrationTest extends PostgresContainer {
     }
 
     private void assertOriginalPaymentAndOrderUnchanged() {
+        assertOriginalPaymentAndOrderState(OrderStatus.PAID);
+    }
+
+    private void assertOriginalPaymentAndOrderState(OrderStatus expectedOrderStatus) {
         transactionTemplate.executeWithoutResult(transactionStatus -> {
             entityManager.clear();
             assertThat(paymentAttemptRepository.findById(paymentId).orElseThrow().getStatus())
                     .isEqualTo(PaymentStatus.SUCCEEDED);
-            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderStatus.PAID);
+            assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(expectedOrderStatus);
         });
     }
 

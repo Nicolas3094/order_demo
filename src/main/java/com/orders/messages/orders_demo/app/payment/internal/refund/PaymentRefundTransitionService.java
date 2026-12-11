@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
 import com.orders.messages.orders_demo.app.payment.api.PaymentRefundResponse;
 import com.orders.messages.orders_demo.app.payment.api.RefundStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
@@ -26,9 +27,12 @@ public class PaymentRefundTransitionService {
     private static final Logger LOGGER = LoggerFactory.getLogger(PaymentRefundTransitionService.class);
 
     private final PaymentRefundRepository paymentRefundRepository;
+    private final OrderInternalApi orderInternalApi;
 
-    public PaymentRefundTransitionService(PaymentRefundRepository paymentRefundRepository) {
+    public PaymentRefundTransitionService(PaymentRefundRepository paymentRefundRepository,
+            OrderInternalApi orderInternalApi) {
         this.paymentRefundRepository = paymentRefundRepository;
+        this.orderInternalApi = orderInternalApi;
     }
 
     /**
@@ -68,10 +72,24 @@ public class PaymentRefundTransitionService {
         switch (providerRefundStatus) {
             case PENDING -> persistedRefund.markAsPending(refundProviderResult.providerRefundId());
             case SUCCEEDED -> {
+
+                if (RefundStatus.SUCCEEDED == persistedRefund.getStatus()) {
+                    LOGGER.debug("Ignoring repeated success for refund {}.", paymentRefundId);
+                    return PaymentRefundMapper.toResponse(persistedRefund);
+                }
+
                 persistedRefund.markAsSucceeded(refundProviderResult.providerRefundId());
+                orderInternalApi.markAsRefunded(persistedRefund.getPaymentAttempt().getOrderId());
             }
-            case FAILED -> persistedRefund.markAsFailed(
-                    refundProviderResult.providerRefundId(), refundProviderResult.failureReason());
+            case FAILED -> {
+                if (RefundStatus.SUCCEEDED == persistedRefund.getStatus()) {
+                    orderInternalApi.restorePaidAfterRefundFailure(persistedRefund.getPaymentAttempt().getOrderId());
+                }
+
+                persistedRefund.markAsFailed(
+                        refundProviderResult.providerRefundId(), refundProviderResult.failureReason());
+
+            }
             case REQUIRES_ACTION -> persistedRefund.markAsRequiresAction(refundProviderResult.providerRefundId());
             case CANCELLED -> persistedRefund.markAsCancelled(refundProviderResult.providerRefundId());
             default -> throw new IllegalStateException("Unknown refund status.");

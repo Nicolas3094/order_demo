@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -17,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
@@ -24,6 +28,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.orders.messages.orders_demo.app.order.api.OrderInternalApi;
+import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
 import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.api.RefundStatus;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
@@ -40,6 +46,8 @@ class PaymentRefundTransitionServiceTest {
 
     @Mock
     private PaymentRefundRepository paymentRefundRepository;
+    @Mock
+    private OrderInternalApi orderInternalApi;
     @InjectMocks
     private PaymentRefundTransitionService paymentRefundTransitionService;
 
@@ -297,19 +305,33 @@ class PaymentRefundTransitionServiceTest {
     }
 
     @Test
-    void transitionRefundState_WhenSuccessIsRepeated_ShouldKeepSameResult() {
-        paymentRefund.markAsSucceeded(REFUND_REFERENCE);
+    void transitionRefundState_WhenSuccessIsRepeated_ShouldRefundOrderOnlyOnce() {
         var refundResult = createRefundResult(RefundStatus.SUCCEEDED);
+        UUID orderId = paymentRefund.getPaymentAttempt().getOrderId();
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
         when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
 
-        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var firstRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var repeatedRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
-        assertThat(paymentRefundResponse.status()).isEqualTo(paymentRefund.getStatus());
-        assertThat(paymentRefundResponse.id()).isEqualTo(paymentRefund.getId());
+        assertThat(repeatedRefundResponse).isEqualTo(firstRefundResponse);
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
-        assertThat(paymentRefund.getProviderRefundId()).isEqualTo(REFUND_REFERENCE);
-        assertThat(paymentRefund.getFailureReason()).isNull();
+        verify(orderInternalApi, times(1)).markAsRefunded(orderId);
+    }
+
+    @Test
+    void transitionRefundState_WhenOrderRejectsRefund_ShouldPropagateFailureWithoutSavingRefund() {
+        var refundResult = createRefundResult(RefundStatus.SUCCEEDED);
+        UUID orderId = paymentRefund.getPaymentAttempt().getOrderId();
+        var orderFailure = new InvalidOrderStateException("Only paid orders can be refunded.");
+        when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        doThrow(orderFailure).when(orderInternalApi).markAsRefunded(orderId);
+
+        Throwable transitionFailure = catchThrowable(
+                () -> paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId));
+
+        assertThat(transitionFailure).isSameAs(orderFailure);
+        verify(paymentRefundRepository, never()).save(any());
     }
 
     @Test
@@ -371,6 +393,55 @@ class PaymentRefundTransitionServiceTest {
         assertThat(transitionFailure).isInstanceOf(NullPointerException.class)
                 .hasMessage("Refund provider result is required.");
         verifyNoInteractions(paymentRefundRepository);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RefundStatus.class, names = { "CREATED", "PENDING", "REQUIRES_ACTION" })
+    void transitionRefundState_WhenOpenRefundFails_ShouldRecordFailureWithoutRestoringOrder(RefundStatus previousStatus) {
+        ReflectionTestUtils.setField(paymentRefund, "status", previousStatus);
+        var refundResult = createRefundResult(RefundStatus.FAILED);
+        when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
+
+        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+
+        assertThat(paymentRefundResponse.status()).isEqualTo(RefundStatus.FAILED);
+        assertThat(paymentRefundResponse.failureReason()).isEqualTo("declined");
+        verifyNoInteractions(orderInternalApi);
+    }
+
+    @Test
+    void transitionRefundState_WhenFailureAfterSuccessIsRepeated_ShouldRestoreOrderOnlyOnce() {
+        paymentRefund.markAsSucceeded(REFUND_REFERENCE);
+        UUID orderId = paymentRefund.getPaymentAttempt().getOrderId();
+        var refundResult = createRefundResult(RefundStatus.FAILED);
+        when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
+
+        var firstRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var repeatedRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+
+        assertThat(repeatedRefundResponse).isEqualTo(firstRefundResponse);
+        assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.FAILED);
+        verify(orderInternalApi, times(1)).restorePaidAfterRefundFailure(orderId);
+        verifyNoMoreInteractions(orderInternalApi);
+    }
+
+    @Test
+    void transitionRefundState_WhenOrderRejectsRestoringPaid_ShouldPropagateFailureWithoutSavingRefund() {
+        paymentRefund.markAsSucceeded(REFUND_REFERENCE);
+        UUID orderId = paymentRefund.getPaymentAttempt().getOrderId();
+        var refundResult = createRefundResult(RefundStatus.FAILED);
+        var orderFailure = new InvalidOrderStateException("Can only restore from refunded orders.");
+        when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        doThrow(orderFailure).when(orderInternalApi).restorePaidAfterRefundFailure(orderId);
+
+        Throwable transitionFailure = catchThrowable(
+                () -> paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId));
+
+        assertThat(transitionFailure).isSameAs(orderFailure);
+        assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
+        verify(paymentRefundRepository, never()).save(any());
     }
 
     private PaymentRefundEntity createRefundEntity(PaymentProvider provider) {

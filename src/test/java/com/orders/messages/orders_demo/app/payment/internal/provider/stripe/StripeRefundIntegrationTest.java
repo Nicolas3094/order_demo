@@ -147,8 +147,8 @@ class StripeRefundIntegrationTest extends PostgresContainer {
     }
 
     @ParameterizedTest
-    @EnumSource(value = RefundStatus.class, names = { "UNKNOWN", "CREATED" }, mode = EnumSource.Mode.EXCLUDE)
-    void shouldPersistStripeRefundResultWithoutChangingOriginalPaymentOrPaidOrder(RefundStatus refundStatus)
+    @CsvSource({ "PENDING,PAID", "REQUIRES_ACTION,PAID", "SUCCEEDED,REFUNDED", "FAILED,PAID", "CANCELLED,PAID" })
+    void shouldPersistStripeRefundResultAndKeepOrderConsistent(RefundStatus refundStatus, OrderStatus expectedOrderStatus)
             throws Exception {
         respondWithStripeRefund(refundStatus);
 
@@ -172,7 +172,7 @@ class StripeRefundIntegrationTest extends PostgresContainer {
                 .doesNotContainKey("amount");
         assertThat(stripeRequest.idempotencyKey()).isEqualTo("refund:" + persistedRefund.getId());
         assertThat(stripeStub.receivedRequests()).isEmpty();
-        assertOriginalPaymentAndOrderUnchanged();
+        assertOriginalPaymentAndOrderState(expectedOrderStatus);
     }
 
     @Test
@@ -186,8 +186,8 @@ class StripeRefundIntegrationTest extends PostgresContainer {
     }
 
     @ParameterizedTest
-    @EnumSource(value = RefundStatus.class, mode = EnumSource.Mode.EXCLUDE, names = { "UNKNOWN", "CREATED" })
-    void shouldReuseStoredRefundWithoutAnotherProviderRequest(RefundStatus stripeStatus) {
+    @CsvSource({ "PENDING,PAID", "REQUIRES_ACTION,PAID", "SUCCEEDED,REFUNDED", "FAILED,PAID", "CANCELLED,PAID" })
+    void shouldReuseStoredRefundWithoutAnotherProviderRequest(RefundStatus stripeStatus, OrderStatus expectedOrderStatus) {
         respondWithStripeRefund(stripeStatus);
         var firstRefundResponse = paymentRefundService.initializeRefund(orderId, paymentId);
         stripeStub.drainRequests();
@@ -198,7 +198,7 @@ class StripeRefundIntegrationTest extends PostgresContainer {
         assertThat(repeatedRefundResponse.status()).isEqualTo(firstRefundResponse.status());
         assertThat(stripeStub.receivedRequests()).isEmpty();
         assertThat(findRefundsForPayment()).hasSize(1);
-        assertOriginalPaymentAndOrderUnchanged();
+        assertOriginalPaymentAndOrderState(expectedOrderStatus);
     }
 
     @Test
@@ -389,7 +389,7 @@ class StripeRefundIntegrationTest extends PostgresContainer {
             assertThat(stripeStub.receivedRequests()).isNotEmpty()
                     .allSatisfy(stripeRequest -> assertThat(stripeRequest.idempotencyKey())
                             .isEqualTo("refund:" + firstRefundResponse.id()));
-            assertOriginalPaymentAndOrderUnchanged();
+            assertOriginalPaymentAndOrderState(OrderStatus.REFUNDED);
         } finally {
             refundStart.countDown();
             refundExecutor.shutdownNow();
@@ -689,6 +689,10 @@ class StripeRefundIntegrationTest extends PostgresContainer {
     }
 
     private void assertOriginalPaymentAndOrderUnchanged() {
+        assertOriginalPaymentAndOrderState(OrderStatus.PAID);
+    }
+
+    private void assertOriginalPaymentAndOrderState(OrderStatus expectedOrderStatus) {
         transactionTemplate.executeWithoutResult(transactionStatus -> {
             entityManager.clear();
             var paymentAttempt = paymentAttemptRepository.findById(paymentId).orElseThrow();
@@ -696,7 +700,7 @@ class StripeRefundIntegrationTest extends PostgresContainer {
             assertThat(paymentAttempt.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
             assertThat(paymentAttempt.getProviderRef()).isEqualTo(PROVIDER_PAYMENT_REF);
             assertThat(paymentAttempt.getAmount()).isEqualByComparingTo("246.00");
-            assertThat(order.getStatus()).isEqualTo(OrderStatus.PAID);
+            assertThat(order.getStatus()).isEqualTo(expectedOrderStatus);
             assertThat(order.getAmountTotal()).isEqualByComparingTo("246.00");
         });
     }

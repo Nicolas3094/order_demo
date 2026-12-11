@@ -394,6 +394,40 @@ public class OrderInternalApiImplTest {
         verifyNoMoreInteractions(orderRepository);
     }
 
+    @Test
+    void restorePaidAfterRefundFailure_WhenOrderIsRefunded_ShouldRestoreAndSaveOrder() {
+        var order = createOrderWithStatus(ORDER_ID, OrderStatus.REFUNDED);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+
+        orderInternalApi.restorePaidAfterRefundFailure(ORDER_ID);
+
+        assertEquals(OrderStatus.PAID, order.getStatus());
+        verify(orderRepository).save(order);
+    }
+
+    @Test
+    void restorePaidAfterRefundFailure_WhenOrderIsMissing_ShouldRejectWithoutSaving() {
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.empty());
+
+        var restoreFailure = assertThrows(OrderNotFoundException.class,
+                () -> orderInternalApi.restorePaidAfterRefundFailure(ORDER_ID));
+
+        assertEquals(ORDER_NOT_FOUND_MESSAGE, restoreFailure.getMessage());
+        verify(orderRepository, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = "REFUNDED", mode = EnumSource.Mode.EXCLUDE)
+    void restorePaidAfterRefundFailure_WhenOrderIsNotRefunded_ShouldRejectWithoutSaving(OrderStatus orderStatus) {
+        var order = createOrderWithStatus(ORDER_ID, orderStatus);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+
+        assertThrows(InvalidOrderStateException.class, () -> orderInternalApi.restorePaidAfterRefundFailure(ORDER_ID));
+
+        assertEquals(orderStatus, order.getStatus());
+        verify(orderRepository, never()).save(any());
+    }
+
     private static OrderEntity createOrder() {
         return OrderEntity.builder()
                 .id(ORDER_ID)

@@ -72,6 +72,51 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
      */
 
     @Test
+    void shouldRestorePaidAfterRefundFailureWithoutCallerTransaction() {
+        UUID orderId = persistOrder(OrderStatus.REFUNDED);
+        var orderBeforeRestore = readOrder(orderId);
+
+        orderInternalApi.restorePaidAfterRefundFailure(orderId);
+
+        var persistedOrder = readOrder(orderId);
+        assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.PAID);
+        assertThat(persistedOrder.getVersion()).isEqualTo(orderBeforeRestore.getVersion() + 1);
+        assertThat(persistedOrder.getAmountTotal()).isEqualByComparingTo(orderBeforeRestore.getAmountTotal());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = "REFUNDED", mode = EnumSource.Mode.EXCLUDE)
+    void shouldRejectRestoringPaidFromOtherStatesWithoutChangingOrder(OrderStatus orderStatus) {
+        UUID orderId = persistOrder(orderStatus);
+        var orderBeforeRestore = readOrder(orderId);
+
+        assertThatThrownBy(() -> orderInternalApi.restorePaidAfterRefundFailure(orderId))
+                .isInstanceOf(InvalidOrderStateException.class);
+
+        var persistedOrder = readOrder(orderId);
+        assertThat(persistedOrder.getStatus()).isEqualTo(orderStatus);
+        assertThat(persistedOrder.getVersion()).isEqualTo(orderBeforeRestore.getVersion());
+        assertThat(persistedOrder.getUpdatedAt()).isEqualTo(orderBeforeRestore.getUpdatedAt());
+    }
+
+    @Test
+    void shouldRollBackRestoringPaidWhenCallerTransactionFails() {
+        UUID orderId = persistOrder(OrderStatus.REFUNDED);
+        var orderBeforeRestore = readOrder(orderId);
+
+        assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
+            orderInternalApi.restorePaidAfterRefundFailure(orderId);
+            entityManager.flush();
+            throw new IllegalStateException("Simulated failure");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("Simulated failure");
+
+        var persistedOrder = readOrder(orderId);
+        assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.REFUNDED);
+        assertThat(persistedOrder.getVersion()).isEqualTo(orderBeforeRestore.getVersion());
+        assertThat(persistedOrder.getUpdatedAt()).isEqualTo(orderBeforeRestore.getUpdatedAt());
+    }
+
+    @Test
     public void shouldMarkAsRefundedAndCommitWithoutCallerTransaction() {
         UUID id = persistOrder(OrderStatus.PAID);
         Long initialVersion = readOrder(id).getVersion();
@@ -399,6 +444,7 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
         UUID missingId = UUID.randomUUID();
         return Stream.of(
                 api -> api.markAsRefunded(missingId),
+                api -> api.restorePaidAfterRefundFailure(missingId),
                 api -> api.markAsPaymentInProgress(missingId),
                 api -> api.markAsPending(missingId),
                 api -> api.getAllOrderItemsFromOrder(missingId),

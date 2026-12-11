@@ -153,6 +153,14 @@ public class OrderEntity {
         }
     }
 
+    public void restorePaidAfterRefundFailure() {
+        if (status != OrderStatus.REFUNDED) {
+            throw new InvalidOrderStateException("Can only restore from refunded orders.");
+        }
+
+        status = OrderStatus.PAID;
+    }
+
     public void cancelOrder() {
         changeStatusFromPending(OrderStatus.CANCELLED);
     }
