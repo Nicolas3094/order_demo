@@ -23,6 +23,7 @@ import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAt
 
 /** Owns short local checkout transactions; no external provider is called while a row is locked. */
 @Service
+// TODO: Usar gateways para el checkout, no proveedores especificos.
 public class PaymentCheckoutStateService {
     private final PaymentAttemptRepository paymentRepository;
     private final PaymentAttemptTransitionService paymentTransitionService;

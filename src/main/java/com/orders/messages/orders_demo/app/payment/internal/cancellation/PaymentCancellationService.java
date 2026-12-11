@@ -20,6 +20,7 @@ import com.stripe.StripeClient;
 import com.stripe.exception.StripeException;
 
 @Service
+// TODO: Usar gateways para la cancelacion, no proveedores especificos.
 public class PaymentCancellationService {
 
     private final StripeClient stripeClient;

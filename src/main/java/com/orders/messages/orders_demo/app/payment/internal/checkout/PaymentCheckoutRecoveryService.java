@@ -13,6 +13,7 @@ import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.Stri
 
 /** Recovers a missing checkout association without creating another local attempt or reserving stock again. */
 @Service
+// TODO: Usar gateways para el checkout, no proveedores especificos.
 public class PaymentCheckoutRecoveryService {
     private final PaymentCheckoutStateService checkoutStateService;
     private final StripeCheckoutService stripeCheckoutService;

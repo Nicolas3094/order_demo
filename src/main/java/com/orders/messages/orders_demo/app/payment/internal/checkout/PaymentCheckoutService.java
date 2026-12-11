@@ -16,6 +16,7 @@ import com.stripe.exception.StripeException;
 
 /** Coordinates committed local payment preparation, external checkout, and committed association. */
 @Service
+// TODO: Usar gateways para el checkout, no proveedores especificos.
 public class PaymentCheckoutService {
     private final PaymentAttemptCreationService paymentCreationService;
     private final PaymentCheckoutStateService checkoutStateService;
