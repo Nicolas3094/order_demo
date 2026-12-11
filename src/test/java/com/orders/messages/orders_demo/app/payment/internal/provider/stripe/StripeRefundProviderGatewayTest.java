@@ -2,11 +2,16 @@ package com.orders.messages.orders_demo.app.payment.internal.provider.stripe;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.util.Optional;
+import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +31,7 @@ import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPa
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderLookup;
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderResult;
+import com.orders.messages.orders_demo.app.payment.internal.refund.RefundRecoveryRequest;
 import com.stripe.StripeClient;
 import com.stripe.exception.ApiConnectionException;
 import com.stripe.exception.InvalidRequestException;
@@ -45,11 +51,14 @@ class StripeRefundProviderGatewayTest {
     @Mock
     private RefundService refundService;
 
+    @Mock
+    private StripeRefundService stripeRefundService;
+
     private StripeRefundProviderGateway stripeRefundProviderGateway;
 
     @BeforeEach
     void setUp() {
-        stripeRefundProviderGateway = new StripeRefundProviderGateway(stripeClient, new StripeAmountConverter());
+        stripeRefundProviderGateway = new StripeRefundProviderGateway(stripeClient, new StripeAmountConverter(), stripeRefundService);
     }
 
     @ParameterizedTest
@@ -326,6 +335,149 @@ class StripeRefundProviderGatewayTest {
 
         assertThat(lookupFailure).isInstanceOf(NullPointerException.class).hasMessage("Refund lookup is required.");
         verifyNoInteractions(stripeClient, stripeV1Services, refundService);
+    }
+
+    @Test
+    void provider_WhenCalled_ShouldReturnStripe() {
+        var paymentProvider = stripeRefundProviderGateway.provider();
+
+        assertThat(paymentProvider).isEqualTo(PaymentProvider.STRIPE);
+        verifyNoInteractions(stripeClient, stripeRefundService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void recoverRefund_WhenMetadataMatches_ShouldReturnExistingRefundWithoutCreatingAnother(boolean canRetryCreation)
+            throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, canRetryCreation);
+        var existingStripeRefund = createStripeRefund();
+        when(stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString()))
+                .thenReturn(Optional.of(existingStripeRefund));
+
+        var refundProviderResult = stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest);
+
+        assertNormalizedRefundResult(refundProviderResult, RefundStatus.SUCCEEDED);
+        verify(stripeRefundService).retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+        verify(stripeRefundService, never()).createRefund(paymentRefundId, PAYMENT_INTENT_ID);
+        verifyNoMoreInteractions(stripeRefundService);
+        verifyNoInteractions(stripeClient);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RefundStatus.class, names = { "CREATED", "UNKNOWN" }, mode = EnumSource.Mode.EXCLUDE)
+    void recoverRefund_WhenExistingRefundHasSupportedStatus_ShouldPreserveProviderOutcome(RefundStatus refundStatus)
+            throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, false);
+        var existingStripeRefund = createStripeRefund();
+        existingStripeRefund.setStatus(refundStatus.getName());
+        when(stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString()))
+                .thenReturn(Optional.of(existingStripeRefund));
+
+        var refundProviderResult = stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest);
+
+        assertNormalizedRefundResult(refundProviderResult, refundStatus);
+        verify(stripeRefundService, never()).createRefund(paymentRefundId, PAYMENT_INTENT_ID);
+        verifyNoInteractions(stripeClient);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RefundStatus.class, names = { "CREATED", "UNKNOWN" }, mode = EnumSource.Mode.EXCLUDE)
+    void recoverRefund_WhenNoMatchAndCreationIsAllowed_ShouldCreateUsingSameLocalRefundId(RefundStatus refundStatus)
+            throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, true);
+        var createdStripeRefund = createStripeRefund();
+        createdStripeRefund.setStatus(refundStatus.getName());
+        when(stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString())).thenReturn(Optional.empty());
+        when(stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID)).thenReturn(createdStripeRefund);
+
+        var refundProviderResult = stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest);
+
+        assertNormalizedRefundResult(refundProviderResult, refundStatus);
+        var stripeRefundOperations = inOrder(stripeRefundService);
+        stripeRefundOperations.verify(stripeRefundService).retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+        stripeRefundOperations.verify(stripeRefundService).createRefund(paymentRefundId, PAYMENT_INTENT_ID);
+        verifyNoMoreInteractions(stripeRefundService);
+        verifyNoInteractions(stripeClient);
+    }
+
+    @Test
+    void recoverRefund_WhenNoMatchAndCreationIsNotAllowed_ShouldReturnUnknownWithoutCreatingRefund() throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, false);
+        when(stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString())).thenReturn(Optional.empty());
+
+        var refundProviderResult = stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest);
+
+        assertUnknownResult(refundProviderResult);
+        verify(stripeRefundService).retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString());
+        verifyNoMoreInteractions(stripeRefundService);
+        verifyNoInteractions(stripeClient);
+    }
+
+    @Test
+    void recoverRefund_WhenMetadataLookupFails_ShouldPreserveFailureWithoutCreatingRefund() throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, true);
+        var stripeFailure = new ApiConnectionException("Stripe lookup timed out.");
+        when(stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString())).thenThrow(stripeFailure);
+
+        Throwable recoveryFailure = catchThrowable(() -> stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest));
+
+        assertThat(recoveryFailure).isInstanceOf(PaymentProviderException.class)
+                .hasMessage("Cannot recover Stripe refund.").hasCause(stripeFailure);
+        verify(stripeRefundService, never()).createRefund(paymentRefundId, PAYMENT_INTENT_ID);
+    }
+
+    @Test
+    void recoverRefund_WhenCreationFails_ShouldPreserveProviderFailure() throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, true);
+        var stripeFailure = new ApiConnectionException("Stripe creation timed out.");
+        when(stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString())).thenReturn(Optional.empty());
+        when(stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID)).thenThrow(stripeFailure);
+
+        Throwable recoveryFailure = catchThrowable(() -> stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest));
+
+        assertThat(recoveryFailure).isInstanceOf(PaymentProviderException.class)
+                .hasMessage("Cannot recover Stripe refund.").hasCause(stripeFailure);
+        verify(stripeRefundService).createRefund(paymentRefundId, PAYMENT_INTENT_ID);
+    }
+
+    @Test
+    void recoverRefund_WhenMetadataLookupReportsProviderFailure_ShouldPreserveCauseWithoutRetryingCreation()
+            throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, true);
+        var providerFailure = new PaymentProviderException("Cannot list provider refunds.");
+        when(stripeRefundService.retrieveStripeRefundFromMetadata(
+                PAYMENT_INTENT_ID, "paymentRefundId", paymentRefundId.toString())).thenThrow(providerFailure);
+
+        Throwable recoveryFailure = catchThrowable(() -> stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest));
+
+        assertThat(recoveryFailure).isInstanceOf(PaymentProviderException.class)
+                .hasMessage("Cannot recover Stripe refund.").hasCause(providerFailure);
+        verify(stripeRefundService, never()).createRefund(paymentRefundId, PAYMENT_INTENT_ID);
+    }
+
+    private void assertNormalizedRefundResult(RefundProviderResult refundProviderResult, RefundStatus refundStatus) {
+        assertThat(refundProviderResult.status()).isEqualTo(refundStatus);
+        assertThat(refundProviderResult.providerRefundId()).isEqualTo(PROVIDER_REFUND_ID);
+        assertThat(refundProviderResult.providerPaymentRef()).isEqualTo(PAYMENT_INTENT_ID);
+        assertThat(refundProviderResult.amount()).isEqualByComparingTo("246.00");
+        assertThat(refundProviderResult.currency()).isEqualTo(Currency.MXN);
+        assertThat(refundProviderResult.failureReason()).isEqualTo("declined");
     }
 
     private void assertUnknownResult(RefundProviderResult refundResult) {
