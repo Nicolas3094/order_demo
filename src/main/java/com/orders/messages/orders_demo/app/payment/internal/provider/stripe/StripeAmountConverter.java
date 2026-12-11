@@ -47,20 +47,26 @@ public class StripeAmountConverter {
      * MXN, USD, and EUR use two decimal places, so 1250 becomes 12.50.
      *
      * @param amountInMinorUnits amount returned by Stripe, such as 1250
-     * @param currency currency associated with the amount
+     * @param currency           currency associated with the amount
      * @return the exact decimal amount with the currency's scale
-     * @throws NullPointerException if currency is null
-     * @throws IllegalArgumentException if the amount is not positive
+     * @throws NullPointerException          if currency is null
+     * @throws IllegalArgumentException      if the amount is not positive
      * @throws UnsupportedOperationException if the currency is not supported
      */
-    public BigDecimal toMajorUnits(long amountInMinorUnits, Currency currency) {
+    public BigDecimal toMajorUnits(long amountInMinorUnits, String currency) {
         Objects.requireNonNull(currency, "Currency is required.");
+
+        var currentCurrency = Currency.getFromName(currency);
+
+        if (currentCurrency == Currency.UNKNOWN) {
+            throw new UnsupportedOperationException("Unimplemented case: " + currentCurrency);
+        }
 
         if (amountInMinorUnits <= 0) {
             throw new IllegalArgumentException("Amount must be greater than zero.");
         }
 
-        return BigDecimal.valueOf(amountInMinorUnits, decimalPlacesFor(currency));
+        return BigDecimal.valueOf(amountInMinorUnits, decimalPlacesFor(currentCurrency));
     }
 
     private int decimalPlacesFor(Currency currency) {

@@ -105,8 +105,9 @@ class StripeAmountConverterTest {
     @EnumSource(value = Currency.class, names = "UNKNOWN", mode = EnumSource.Mode.EXCLUDE)
     void toMajorUnits_WhenCurrencyIsSupported_ShouldConvertUsingTwoDecimalPlaces(Currency currency) {
         long amountInMinorUnits = 12345L;
+        String stripeCurrency = currency.getName();
 
-        var paymentAmount = stripeAmountConverter.toMajorUnits(amountInMinorUnits, currency);
+        var paymentAmount = stripeAmountConverter.toMajorUnits(amountInMinorUnits, stripeCurrency);
 
         assertThat(paymentAmount).isEqualTo(new BigDecimal("123.45"));
     }
@@ -121,7 +122,7 @@ class StripeAmountConverterTest {
     })
     void toMajorUnits_WhenAmountIsPositive_ShouldPreserveExactValueAndScale(
             long amountInMinorUnits, String expectedAmount) {
-        var paymentAmount = stripeAmountConverter.toMajorUnits(amountInMinorUnits, Currency.MXN);
+        var paymentAmount = stripeAmountConverter.toMajorUnits(amountInMinorUnits, "mxn");
 
         assertThat(paymentAmount).isEqualTo(new BigDecimal(expectedAmount));
         assertThat(paymentAmount.scale()).isEqualTo(2);
@@ -131,7 +132,7 @@ class StripeAmountConverterTest {
     void toMajorUnits_WhenAmountReachesLongLimit_ShouldConvertWithoutLosingPrecision() {
         long amountInMinorUnits = Long.MAX_VALUE;
 
-        var paymentAmount = stripeAmountConverter.toMajorUnits(amountInMinorUnits, Currency.USD);
+        var paymentAmount = stripeAmountConverter.toMajorUnits(amountInMinorUnits, "usd");
 
         assertThat(paymentAmount).isEqualTo(new BigDecimal("92233720368547758.07"));
     }
@@ -139,7 +140,7 @@ class StripeAmountConverterTest {
     @ParameterizedTest
     @ValueSource(longs = { 0L, -1L, Long.MIN_VALUE })
     void toMajorUnits_WhenAmountIsNotPositive_ShouldReject(long amountInMinorUnits) {
-        assertThatThrownBy(() -> stripeAmountConverter.toMajorUnits(amountInMinorUnits, Currency.MXN))
+        assertThatThrownBy(() -> stripeAmountConverter.toMajorUnits(amountInMinorUnits, "mxn"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Amount must be greater than zero.");
     }
@@ -157,7 +158,7 @@ class StripeAmountConverterTest {
     void toMajorUnits_WhenCurrencyIsUnknown_ShouldReject() {
         long amountInMinorUnits = 1250L;
 
-        assertThatThrownBy(() -> stripeAmountConverter.toMajorUnits(amountInMinorUnits, Currency.UNKNOWN))
+        assertThatThrownBy(() -> stripeAmountConverter.toMajorUnits(amountInMinorUnits, Currency.UNKNOWN.toString()))
                 .isInstanceOf(UnsupportedOperationException.class)
                 .hasMessage("Unimplemented case: " + Currency.UNKNOWN);
     }
@@ -174,7 +175,7 @@ class StripeAmountConverterTest {
     @ParameterizedTest
     @ValueSource(longs = { 1L, 1250L, 12345L, Long.MAX_VALUE })
     void toMajorUnits_WhenConvertedBackToMinorUnits_ShouldKeepOriginalAmount(long amountInMinorUnits) {
-        var paymentAmount = stripeAmountConverter.toMajorUnits(amountInMinorUnits, Currency.EUR);
+        var paymentAmount = stripeAmountConverter.toMajorUnits(amountInMinorUnits, "eur");
 
         long restoredAmountInMinorUnits = stripeAmountConverter.toMinorUnits(paymentAmount, Currency.EUR);
 
