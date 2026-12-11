@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.util.Objects;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
@@ -11,19 +13,24 @@ import org.springframework.util.StringUtils;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.api.RefundStatus;
+import com.orders.messages.orders_demo.app.payment.api.RefundReason;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderGateway;
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderLookup;
+import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderRequest;
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderResult;
 import com.orders.messages.orders_demo.app.payment.internal.refund.RefundRecoveryRequest;
 import com.stripe.StripeClient;
 import com.stripe.exception.StripeException;
 import com.stripe.model.Refund;
+import com.stripe.param.RefundCreateParams;
 
 /** Reads existing Stripe refunds without creating operations or changing local state. */
 @Component
 public class StripeRefundProviderGateway implements RefundProviderGateway {
+    private static final Logger LOGGER = LoggerFactory.getLogger(StripeRefundProviderGateway.class);
+
     private final StripeClient stripeClient;
     private final StripeAmountConverter stripeAmountConverter;
     private final StripeRefundService stripeRefundService;
@@ -146,6 +153,36 @@ public class StripeRefundProviderGateway implements RefundProviderGateway {
     /** Returns no confirmed outcome; callers must leave their local entities unchanged. */
     private RefundProviderResult unknownResult() {
         return new RefundProviderResult(RefundStatus.UNKNOWN, null, null, null, null, null);
+    }
+
+    @Override
+    public RefundProviderResult createRefund(RefundProviderRequest refundRequest) {
+        UUID refundId = refundRequest.paymentRefundId();
+        String providerPaymentRef = refundRequest.providerPaymentRef();
+
+        try {
+            LOGGER.info("Requesting Stripe refund for local refund {}.", refundId);
+            var stripeRefund = stripeRefundService.createRefund(
+                    refundId, providerPaymentRef, toStripeReason(refundRequest.reason()));
+            return StripeRefundMapper.toResult(
+                    stripeRefund,
+                    stripeAmountConverter.toMajorUnits(stripeRefund.getAmount(), stripeRefund.getCurrency()));
+
+        } catch (StripeException e) {
+            LOGGER.warn("Stripe refund request failed for refund {}; the provider outcome may be unknown. "
+                    + "HTTP status={}, code={}, requestId={}.",
+                    refundId, e.getStatusCode(), e.getCode(), e.getRequestId());
+            throw new PaymentProviderException("Refunding error with Stripe.", e);
+        }
+    }
+    /** Converts the optional business reason into the reason accepted by Stripe. */
+    private RefundCreateParams.Reason toStripeReason(RefundReason refundReason) {
+        return switch (refundReason) {
+            case null -> null;
+            case DUPLICATE -> RefundCreateParams.Reason.DUPLICATE;
+            case FRAUDULENT -> RefundCreateParams.Reason.FRAUDULENT;
+            case REQUESTED_BY_CUSTOMER -> RefundCreateParams.Reason.REQUESTED_BY_CUSTOMER;
+        };
     }
 
 }

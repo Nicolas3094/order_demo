@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
@@ -27,6 +28,8 @@ import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentPr
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderLookup;
 import com.orders.messages.orders_demo.app.payment.internal.refund.RefundRecoveryRequest;
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderResult;
+import com.orders.messages.orders_demo.app.payment.api.RefundReason;
+import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderRequest;
 import com.stripe.exception.ApiConnectionException;
 import com.stripe.exception.ApiException;
 import com.stripe.exception.InvalidRequestException;
@@ -317,6 +320,182 @@ class StripeRefundProviderGatewayIntegrationTest {
         assertThat(creationRequest.method()).isEqualTo("POST");
         assertThat(creationRequest.idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
         assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "DUPLICATE,duplicate",
+            "FRAUDULENT,fraudulent",
+            "REQUESTED_BY_CUSTOMER,requested_by_customer"
+    })
+    void shouldSendBusinessReasonAsStripeReasonWhenCreatingRefund(RefundReason refundReason, String stripeReason)
+            throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, refundReason);
+        stripeStub.respondTo("POST", "/v1/refunds", 200, refundPayload().toString());
+
+        var refundProviderResult = stripeRefundProviderGateway.createRefund(refundProviderRequest);
+
+        assertRecoveredRefund(refundProviderResult, RefundStatus.SUCCEEDED);
+        var creationRequest = stripeStub.awaitRequest();
+        assertThat(creationRequest.method()).isEqualTo("POST");
+        assertThat(creationRequest.path()).isEqualTo("/v1/refunds");
+        assertThat(creationRequest.idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
+        assertThat(creationRequest.form()).containsEntry("reason", stripeReason)
+                .containsEntry("payment_intent", PAYMENT_INTENT_ID)
+                .containsEntry("metadata[paymentRefundId]", paymentRefundId.toString());
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @Test
+    void shouldOmitReasonFromStripeRequestWhenBusinessReasonIsAbsent() throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, null);
+        stripeStub.respondTo("POST", "/v1/refunds", 200, refundPayload().toString());
+
+        var refundProviderResult = stripeRefundProviderGateway.createRefund(refundProviderRequest);
+
+        assertRecoveredRefund(refundProviderResult, RefundStatus.SUCCEEDED);
+        var creationRequest = stripeStub.awaitRequest();
+        assertThat(creationRequest.method()).isEqualTo("POST");
+        assertThat(creationRequest.idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
+        assertThat(creationRequest.form()).doesNotContainKey("reason")
+                .containsEntry("payment_intent", PAYMENT_INTENT_ID)
+                .containsEntry("metadata[paymentRefundId]", paymentRefundId.toString());
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RefundStatus.class, names = { "CREATED", "UNKNOWN" }, mode = EnumSource.Mode.EXCLUDE)
+    void shouldReturnProviderOutcomeWhenCreatingRefundDirectly(RefundStatus refundStatus) throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, null);
+        var providerResponse = refundPayload();
+        providerResponse.put("status", refundStatus.getName());
+        stripeStub.respondTo("POST", "/v1/refunds", 200, providerResponse.toString());
+
+        var refundProviderResult = stripeRefundProviderGateway.createRefund(refundProviderRequest);
+
+        assertRecoveredRefund(refundProviderResult, refundStatus);
+        var creationRequest = stripeStub.awaitRequest();
+        assertThat(creationRequest.method()).isEqualTo("POST");
+        assertThat(creationRequest.path()).isEqualTo("/v1/refunds");
+        assertThat(creationRequest.authorization()).isEqualTo("Bearer sk_test_local_http_stub");
+        assertThat(creationRequest.form()).doesNotContainKey("amount");
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @Test
+    void shouldReuseSameIdempotencyKeyAndMetadataWhenCreationIsRepeated() throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, RefundReason.DUPLICATE);
+        stripeStub.respondTo("POST", "/v1/refunds", 200, refundPayload().toString());
+
+        var firstRefundResult = stripeRefundProviderGateway.createRefund(refundProviderRequest);
+        var repeatedRefundResult = stripeRefundProviderGateway.createRefund(refundProviderRequest);
+
+        assertThat(repeatedRefundResult).isEqualTo(firstRefundResult);
+        var firstCreationRequest = stripeStub.awaitRequest();
+        var repeatedCreationRequest = stripeStub.awaitRequest();
+        assertThat(firstCreationRequest.method()).isEqualTo("POST");
+        assertThat(firstCreationRequest.idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
+        assertThat(repeatedCreationRequest.idempotencyKey()).isEqualTo(firstCreationRequest.idempotencyKey());
+        assertThat(repeatedCreationRequest.form()).isEqualTo(firstCreationRequest.form())
+                .containsEntry("metadata[paymentRefundId]", paymentRefundId.toString())
+                .containsEntry("reason", "duplicate");
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @Test
+    void shouldPreserveApiFailureWhenDirectCreationFailsWithoutReturningFailedRefund() throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, null);
+        stripeStub.respondTo("POST", "/v1/refunds", 500,
+                "{\"error\":{\"type\":\"api_error\",\"message\":\"Unavailable\"}}");
+
+        Throwable creationFailure = catchThrowable(() -> stripeRefundProviderGateway.createRefund(refundProviderRequest));
+
+        assertThat(creationFailure).isInstanceOf(PaymentProviderException.class)
+                .hasMessage("Refunding error with Stripe.").hasCauseInstanceOf(ApiException.class);
+        assertThat(stripeStub.awaitRequest().method()).isEqualTo("POST");
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @Test
+    void shouldPreserveInvalidRequestFailureFromDirectCreation() throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, null);
+        stripeStub.respondTo("POST", "/v1/refunds", 400,
+                "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Already refunded\"}}");
+
+        Throwable creationFailure = catchThrowable(() -> stripeRefundProviderGateway.createRefund(refundProviderRequest));
+
+        assertThat(creationFailure).isInstanceOf(PaymentProviderException.class)
+                .hasMessage("Refunding error with Stripe.").hasCauseInstanceOf(InvalidRequestException.class);
+        assertThat(stripeStub.awaitRequest().method()).isEqualTo("POST");
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @Test
+    void shouldPreserveConnectionFailureFromDirectCreationWithoutAnotherOperation() {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, null);
+        stripeStub.disconnectOn("POST", "/v1/refunds");
+
+        Throwable creationFailure = catchThrowable(() -> stripeRefundProviderGateway.createRefund(refundProviderRequest));
+
+        assertThat(creationFailure).isInstanceOf(PaymentProviderException.class)
+                .hasMessage("Refunding error with Stripe.").hasCauseInstanceOf(ApiConnectionException.class);
+        assertThat(stripeStub.receivedRequests()).isNotEmpty().allSatisfy(stripeRequest -> {
+            assertThat(stripeRequest.method()).isEqualTo("POST");
+            assertThat(stripeRequest.idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
+        });
+    }
+
+    @Test
+    void shouldReturnUnknownForUnsupportedDirectCreationStatusWithoutAnotherRequest() {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, null);
+        var providerResponse = refundPayload();
+        providerResponse.put("status", "new_provider_status");
+        stripeStub.respondTo("POST", "/v1/refunds", 200, providerResponse.toString());
+
+        var refundProviderResult = stripeRefundProviderGateway.createRefund(refundProviderRequest);
+
+        assertThat(refundProviderResult.status()).isEqualTo(RefundStatus.UNKNOWN);
+        assertThat(refundProviderResult.providerRefundId()).isEqualTo(PROVIDER_REFUND_ID);
+        assertThat(stripeStub.receivedRequests()).singleElement()
+                .satisfies(stripeRequest -> assertThat(stripeRequest.method()).isEqualTo("POST"));
+    }
+
+    @Test
+    void shouldIgnoreAnotherRefundMetadataWithoutCreatingOutsideRecoveryWindow() {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, false);
+        var unrelatedRefundPayload = refundPayload();
+        unrelatedRefundPayload.putObject("metadata").put("paymentRefundId", UUID.randomUUID().toString());
+        stripeStub.respondTo("GET", "/v1/refunds", 200, refundListPayload(unrelatedRefundPayload, false));
+
+        var refundProviderResult = stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest);
+
+        assertThat(refundProviderResult.status()).isEqualTo(RefundStatus.UNKNOWN);
+        assertMetadataLookupOnly();
+    }
+
+    @Test
+    void shouldNotRetryCreationWhenConnectionIsLostDuringMetadataLookup() {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, true);
+        stripeStub.disconnectOn("GET", "/v1/refunds");
+
+        Throwable recoveryFailure = catchThrowable(() -> stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest));
+
+        assertThat(recoveryFailure).isInstanceOf(PaymentProviderException.class)
+                .hasMessage("Cannot recover Stripe refund.").hasCauseInstanceOf(ApiConnectionException.class);
+        assertThat(stripeStub.receivedRequests()).isNotEmpty().allSatisfy(stripeRequest -> {
+            assertThat(stripeRequest.method()).isEqualTo("GET");
+            assertThat(stripeRequest.path()).isEqualTo("/v1/refunds");
+        });
     }
 
     private void assertRecoveredRefund(RefundProviderResult refundProviderResult, RefundStatus refundStatus) {

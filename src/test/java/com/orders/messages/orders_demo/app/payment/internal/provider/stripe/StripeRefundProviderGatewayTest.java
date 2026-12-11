@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
@@ -32,6 +33,9 @@ import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentPr
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderLookup;
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderResult;
 import com.orders.messages.orders_demo.app.payment.internal.refund.RefundRecoveryRequest;
+import com.orders.messages.orders_demo.app.payment.api.RefundReason;
+import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderRequest;
+import com.stripe.param.RefundCreateParams;
 import com.stripe.StripeClient;
 import com.stripe.exception.ApiConnectionException;
 import com.stripe.exception.InvalidRequestException;
@@ -469,6 +473,109 @@ class StripeRefundProviderGatewayTest {
         assertThat(recoveryFailure).isInstanceOf(PaymentProviderException.class)
                 .hasMessage("Cannot recover Stripe refund.").hasCause(providerFailure);
         verify(stripeRefundService, never()).createRefund(paymentRefundId, PAYMENT_INTENT_ID);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "DUPLICATE,DUPLICATE",
+            "FRAUDULENT,FRAUDULENT",
+            "REQUESTED_BY_CUSTOMER,REQUESTED_BY_CUSTOMER"
+    })
+    void createRefund_WhenReasonIsProvided_ShouldSendMappedStripeReason(
+            RefundReason refundReason, RefundCreateParams.Reason stripeReason) throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, refundReason);
+        var stripeRefund = createStripeRefund();
+        when(stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID, stripeReason)).thenReturn(stripeRefund);
+
+        var refundProviderResult = stripeRefundProviderGateway.createRefund(refundProviderRequest);
+
+        assertNormalizedRefundResult(refundProviderResult, RefundStatus.SUCCEEDED);
+        verify(stripeRefundService).createRefund(paymentRefundId, PAYMENT_INTENT_ID, stripeReason);
+        verifyNoMoreInteractions(stripeRefundService);
+        verifyNoInteractions(stripeClient);
+    }
+
+    @Test
+    void createRefund_WhenReasonIsAbsent_ShouldSendNullReason() throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, null);
+        var stripeRefund = createStripeRefund();
+        when(stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID, null)).thenReturn(stripeRefund);
+
+        var refundProviderResult = stripeRefundProviderGateway.createRefund(refundProviderRequest);
+
+        assertNormalizedRefundResult(refundProviderResult, RefundStatus.SUCCEEDED);
+        verify(stripeRefundService).createRefund(paymentRefundId, PAYMENT_INTENT_ID, null);
+        verifyNoMoreInteractions(stripeRefundService);
+        verifyNoInteractions(stripeClient);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RefundStatus.class, names = { "CREATED", "UNKNOWN" }, mode = EnumSource.Mode.EXCLUDE)
+    void createRefund_WhenProviderReturnsSupportedStatus_ShouldPreserveNormalizedOutcome(RefundStatus refundStatus)
+            throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, null);
+        var stripeRefund = createStripeRefund();
+        stripeRefund.setStatus(refundStatus.getName());
+        when(stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID, null)).thenReturn(stripeRefund);
+
+        var refundProviderResult = stripeRefundProviderGateway.createRefund(refundProviderRequest);
+
+        assertNormalizedRefundResult(refundProviderResult, refundStatus);
+        verify(stripeRefundService).createRefund(paymentRefundId, PAYMENT_INTENT_ID, null);
+        verifyNoMoreInteractions(stripeRefundService);
+        verifyNoInteractions(stripeClient);
+    }
+
+    @Test
+    void createRefund_WhenConnectionFails_ShouldPreserveCauseInsteadOfReturningFailedStatus() throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, RefundReason.DUPLICATE);
+        var stripeFailure = new ApiConnectionException("Stripe creation timed out.");
+        when(stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID, RefundCreateParams.Reason.DUPLICATE))
+                .thenThrow(stripeFailure);
+
+        Throwable creationFailure = catchThrowable(() -> stripeRefundProviderGateway.createRefund(refundProviderRequest));
+
+        assertThat(creationFailure).isInstanceOf(PaymentProviderException.class)
+                .hasMessage("Refunding error with Stripe.").hasCause(stripeFailure);
+        verify(stripeRefundService).createRefund(paymentRefundId, PAYMENT_INTENT_ID, RefundCreateParams.Reason.DUPLICATE);
+        verifyNoMoreInteractions(stripeRefundService);
+    }
+
+    @Test
+    void createRefund_WhenStripeRejectsRequest_ShouldPreserveProviderCause() throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, null);
+        var stripeFailure = new InvalidRequestException("Already refunded.", "payment_intent", "req_refund",
+                "charge_already_refunded", 400, null);
+        when(stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID, null)).thenThrow(stripeFailure);
+
+        Throwable creationFailure = catchThrowable(() -> stripeRefundProviderGateway.createRefund(refundProviderRequest));
+
+        assertThat(creationFailure).isInstanceOf(PaymentProviderException.class)
+                .hasMessage("Refunding error with Stripe.").hasCause(stripeFailure);
+        verifyNoInteractions(stripeClient);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "unrecognized_status", "future_provider_status" })
+    void createRefund_WhenProviderStatusIsUnsupported_ShouldReturnUnknownWithoutInventingFailure(String providerStatus)
+            throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundProviderRequest = new RefundProviderRequest(paymentRefundId, PAYMENT_INTENT_ID, null);
+        var stripeRefund = createStripeRefund();
+        stripeRefund.setStatus(providerStatus);
+        when(stripeRefundService.createRefund(paymentRefundId, PAYMENT_INTENT_ID, null)).thenReturn(stripeRefund);
+
+        var refundProviderResult = stripeRefundProviderGateway.createRefund(refundProviderRequest);
+
+        assertThat(refundProviderResult.status()).isEqualTo(RefundStatus.UNKNOWN);
+        assertThat(refundProviderResult.providerRefundId()).isEqualTo(PROVIDER_REFUND_ID);
+        verify(stripeRefundService).createRefund(paymentRefundId, PAYMENT_INTENT_ID, null);
+        verifyNoMoreInteractions(stripeRefundService);
     }
 
     private void assertNormalizedRefundResult(RefundProviderResult refundProviderResult, RefundStatus refundStatus) {

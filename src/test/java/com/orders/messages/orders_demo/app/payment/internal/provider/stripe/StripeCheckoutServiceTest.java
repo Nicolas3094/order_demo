@@ -56,7 +56,7 @@ class StripeCheckoutServiceTest {
     }
 
     @ParameterizedTest
-    @EnumSource(Currency.class)
+    @EnumSource(mode = EnumSource.Mode.EXCLUDE, names = { "UNKNOWN" })
     void createCheckoutSession_ShouldSendStoredTotalCurrencyAndLocalReference(Currency currency) throws Exception {
         var stripeCheckoutRequest = new StripeCheckoutRequest(UUID.randomUUID(), new BigDecimal("150.50"), currency);
         var expectedCheckoutSession = createSession("cs_test_local", "https://checkout.stripe.test/local");

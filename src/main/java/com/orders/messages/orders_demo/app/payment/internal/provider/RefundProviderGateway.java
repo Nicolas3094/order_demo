@@ -11,4 +11,6 @@ public interface RefundProviderGateway {
     RefundProviderResult lookupRefund(RefundProviderLookup refundLookup);
 
     RefundProviderResult recoverRefund(RefundRecoveryRequest refundRecoveryRequest);
+
+    RefundProviderResult createRefund(RefundProviderRequest refundRequest);
 }
