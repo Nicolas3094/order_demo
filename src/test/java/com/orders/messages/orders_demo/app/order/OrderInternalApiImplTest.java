@@ -15,11 +15,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.EnumSource.Mode;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.orders.messages.orders_demo.app.common.enums.Currency;
@@ -351,6 +350,48 @@ public class OrderInternalApiImplTest {
 
         assertEquals(ORDER_NOT_FOUND_MESSAGE, orderNotFoundException.getMessage());
         verify(orderRepository, never()).save(any(OrderEntity.class));
+    }
+
+    /*
+     * 
+     * refund
+     * 
+     */
+
+    @Test
+    public void markAsRefunded_WhenOrderIsFound_ShouldMarkOrderAsRefunded() {
+        OrderEntity order = createOrder();
+        order.paymentInProgress();
+        order.markAsPaid();
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+
+        orderInternalApi.markAsRefunded(ORDER_ID);
+
+        assertEquals(OrderStatus.REFUNDED, order.getStatus());
+        verify(orderRepository).findById(ORDER_ID);
+        verify(orderRepository).save(order);
+    }
+
+    @Test
+    public void markAsRefunded_WhenOrderIsNotFound_ShouldThrowOrderNotFoundException() {
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.empty());
+
+        OrderNotFoundException result = assertThrows(OrderNotFoundException.class,
+                () -> orderInternalApi.markAsRefunded(ORDER_ID));
+
+        assertEquals(ORDER_NOT_FOUND_MESSAGE, result.getMessage());
+        verifyNoMoreInteractions(orderRepository);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = { "PAID" }, mode = EnumSource.Mode.EXCLUDE)
+    public void markAsRefunded_WhenOrderIsNotPaid_ShouldRejectMarkAsRefund(OrderStatus orderStatus) {
+        OrderEntity order = createOrderWithStatus(ORDER_ID, orderStatus);
+        when(orderRepository.findById(ORDER_ID)).thenReturn(Optional.of(order));
+
+        assertThrows(InvalidOrderStateException.class, () -> orderInternalApi.markAsRefunded(ORDER_ID));
+
+        verifyNoMoreInteractions(orderRepository);
     }
 
     private static OrderEntity createOrder() {

@@ -55,6 +55,14 @@ public interface OrderInternalApi {
     void markAsPaymentInProgress(UUID orderId);
 
     /**
+     * Marks the order with the specified identifier as payment in refunded.
+     *
+     * @param orderId the order identifier.
+     * @throws OrderNotFoundException if the order does not exist.
+     */
+    void markAsRefunded(UUID orderId);
+
+    /**
      * Retrieves the order data for payment processing.
      *
      * @param orderId the order identifier.

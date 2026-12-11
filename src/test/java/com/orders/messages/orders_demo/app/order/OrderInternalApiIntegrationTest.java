@@ -65,6 +65,108 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
         });
     }
 
+    /*
+     *
+     * markAsRefund
+     *
+     */
+
+    @Test
+    public void shouldMarkAsRefundedAndCommitWithoutCallerTransaction() {
+        UUID id = persistOrder(OrderStatus.PAID);
+        Long initialVersion = readOrder(id).getVersion();
+
+        orderInternalApi.markAsRefunded(id);
+
+        OrderEntity persisted = readOrder(id);
+        assertThat(persisted.getStatus()).isEqualTo(OrderStatus.REFUNDED);
+        assertThat(persisted.getVersion()).isEqualTo(initialVersion + 1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = "PAID", mode = EnumSource.Mode.EXCLUDE)
+    public void shouldRejectRefundedFromOtherStates(OrderStatus state) {
+        UUID id = persistOrder(state);
+        Long initialVersion = readOrder(id).getVersion();
+
+        assertThatThrownBy(() -> orderInternalApi.markAsRefunded(id))
+                .isInstanceOf(InvalidOrderStateException.class);
+
+        OrderEntity persisted = readOrder(id);
+        assertThat(persisted.getStatus()).isEqualTo(state);
+        assertThat(persisted.getVersion()).isEqualTo(initialVersion);
+    }
+
+    @Test
+    public void shouldRollBackRefundedWhenCallerTransactionFails() {
+        UUID id = persistOrder(OrderStatus.PAID);
+        Long initialVersion = readOrder(id).getVersion();
+
+        assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
+            orderInternalApi.markAsRefunded(id);
+            entityManager.flush();
+            throw new IllegalStateException("Simulated failure");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("Simulated failure");
+
+        OrderEntity persisted = readOrder(id);
+        assertThat(persisted.getStatus()).isEqualTo(OrderStatus.PAID);
+        assertThat(persisted.getVersion()).isEqualTo(initialVersion);
+    }
+
+    /*
+     *
+     * markAsPending
+     *
+     */
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = "PAYMENT_IN_PROGRESS", mode = EnumSource.Mode.EXCLUDE)
+    public void shouldRejectPendingTransitionFromOtherStates(OrderStatus state) {
+        UUID id = persistOrder(state);
+        Long initialVersion = readOrder(id).getVersion();
+
+        assertThatThrownBy(() -> orderInternalApi.markAsPending(id))
+                .isInstanceOf(InvalidOrderStateException.class);
+
+        OrderEntity persisted = readOrder(id);
+        assertThat(persisted.getStatus()).isEqualTo(state);
+        assertThat(persisted.getVersion()).isEqualTo(initialVersion);
+    }
+
+    @Test
+    public void shouldMarkAsPendingAndCommitWithoutCallerTransaction() {
+        UUID id = persistOrder(OrderStatus.PAYMENT_IN_PROGRESS);
+        Long initialVersion = readOrder(id).getVersion();
+
+        orderInternalApi.markAsPending(id);
+
+        OrderEntity persisted = readOrder(id);
+        assertThat(persisted.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        assertThat(persisted.getVersion()).isEqualTo(initialVersion + 1);
+    }
+
+    @Test
+    public void shouldRollBackPendingTransitionWhenCallerTransactionFails() {
+        UUID id = persistOrder(OrderStatus.PAYMENT_IN_PROGRESS);
+        Long initialVersion = readOrder(id).getVersion();
+
+        assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
+            orderInternalApi.markAsPending(id);
+            entityManager.flush();
+            throw new IllegalStateException("Simulated failure");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("Simulated failure");
+
+        OrderEntity persisted = readOrder(id);
+        assertThat(persisted.getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
+        assertThat(persisted.getVersion()).isEqualTo(initialVersion);
+    }
+
+    /*
+     *
+     * markAsPaid
+     *
+     */
+
     @Test
     public void shouldMarkAsPaidAndCommitWithoutCallerTransaction() {
         UUID id = persistOrder(OrderStatus.PAYMENT_IN_PROGRESS);
@@ -93,6 +195,26 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
         assertThat(persisted.getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
         assertThat(persisted.getVersion()).isEqualTo(initialVersion);
     }
+
+    @ParameterizedTest
+    @MethodSource("rejectMarkAsPaidStates")
+    public void shouldRejectPaymentAndPreserveTerminalState(
+            OrderStatus state, Class<? extends RuntimeException> expectedException) {
+        UUID id = persistOrder(state);
+        Long initialVersion = readOrder(id).getVersion();
+
+        assertThatThrownBy(() -> orderInternalApi.markAsPaid(id)).isInstanceOf(expectedException);
+
+        OrderEntity persisted = readOrder(id);
+        assertThat(persisted.getStatus()).isEqualTo(state);
+        assertThat(persisted.getVersion()).isEqualTo(initialVersion);
+    }
+
+    /*
+     *
+     * markPaymentInProgress
+     *
+     */
 
     @Test
     public void shouldMarkAsPaymentInProgressAndCommitWithoutCallerTransaction() {
@@ -136,19 +258,11 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
         assertThat(persisted.getVersion()).isEqualTo(initialVersion);
     }
 
-    @ParameterizedTest
-    @MethodSource("rejectMarkAsPaidStates")
-    public void shouldRejectPaymentAndPreserveTerminalState(
-            OrderStatus state, Class<? extends RuntimeException> expectedException) {
-        UUID id = persistOrder(state);
-        Long initialVersion = readOrder(id).getVersion();
-
-        assertThatThrownBy(() -> orderInternalApi.markAsPaid(id)).isInstanceOf(expectedException);
-
-        OrderEntity persisted = readOrder(id);
-        assertThat(persisted.getStatus()).isEqualTo(state);
-        assertThat(persisted.getVersion()).isEqualTo(initialVersion);
-    }
+    /*
+     *
+     * getOrderById
+     *
+     */
 
     @Test
     public void shouldReturnPersistedOrder() {
@@ -166,12 +280,24 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
         assertThat(response.updatedAt()).isEqualTo(persisted.getUpdatedAt());
     }
 
+    /*
+     *
+     * validateOrderExists
+     *
+     */
+
     @ParameterizedTest
     @EnumSource(OrderStatus.class)
     public void shouldValidateExistenceRegardlessOfState(OrderStatus state) {
         UUID id = persistOrder(state);
         assertThatCode(() -> orderInternalApi.validateOrderExists(id)).doesNotThrowAnyException();
     }
+
+    /*
+     *
+     * validateCanReceivePayment
+     *
+     */
 
     @Test
     public void shouldAllowProcessingForOrderWithPaymentInProgress() {
@@ -181,6 +307,22 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
 
         assertThat(readOrder(id).getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
     }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = "PAYMENT_IN_PROGRESS", mode = EnumSource.Mode.EXCLUDE)
+    public void shouldRejectProcessingUnlessOrderHasPaymentInProgress(OrderStatus state) {
+        UUID id = persistOrder(state);
+
+        assertThatThrownBy(() -> orderInternalApi.validateCanReceivePayment(id))
+                .isInstanceOf(InvalidOrderStateException.class);
+
+        assertThat(readOrder(id).getStatus()).isEqualTo(state);
+    }
+    /*
+     *
+     * getOrderDataForPayment
+     *
+     */
 
     @ParameterizedTest
     @EnumSource(Currency.class)
@@ -205,97 +347,11 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
         assertThat(readOrder(id).getStatus()).isEqualTo(state);
     }
 
-    @ParameterizedTest
-    @MethodSource("operationsRequiringExistingOrder")
-    public void shouldRejectMissingOrder(Consumer<OrderInternalApi> operation) {
-
-        assertThatThrownBy(() -> operation.accept(orderInternalApi)).isInstanceOf(OrderNotFoundException.class);
-
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = OrderStatus.class, names = "PAYMENT_IN_PROGRESS", mode = EnumSource.Mode.EXCLUDE)
-    public void shouldRejectProcessingUnlessOrderHasPaymentInProgress(OrderStatus state) {
-        UUID id = persistOrder(state);
-
-        assertThatThrownBy(() -> orderInternalApi.validateCanReceivePayment(id))
-                .isInstanceOf(InvalidOrderStateException.class);
-
-        assertThat(readOrder(id).getStatus()).isEqualTo(state);
-    }
-
-    private static Stream<Arguments> rejectMarkAsPaidStates() {
-        return Stream.of(
-                Arguments.of(OrderStatus.PENDING_PAYMENT, InvalidOrderStateException.class),
-                Arguments.of(OrderStatus.PAID, OrderAlreadyPaidException.class),
-                Arguments.of(OrderStatus.CANCELLED, OrderAlreadyCancelledException.class),
-                Arguments.of(OrderStatus.EXPIRED, OrderAlreadyExpiredException.class),
-                Arguments.of(OrderStatus.REFUNDED, InvalidOrderStateException.class));
-    }
-
-    @Test
-    public void shouldMarkAsPendingAndCommitWithoutCallerTransaction() {
-        UUID id = persistOrder(OrderStatus.PAYMENT_IN_PROGRESS);
-        Long initialVersion = readOrder(id).getVersion();
-
-        orderInternalApi.markAsPending(id);
-
-        OrderEntity persisted = readOrder(id);
-        assertThat(persisted.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
-        assertThat(persisted.getVersion()).isEqualTo(initialVersion + 1);
-    }
-
-    @Test
-    public void shouldRollBackPendingTransitionWhenCallerTransactionFails() {
-        UUID id = persistOrder(OrderStatus.PAYMENT_IN_PROGRESS);
-        Long initialVersion = readOrder(id).getVersion();
-
-        assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(status -> {
-            orderInternalApi.markAsPending(id);
-            entityManager.flush();
-            throw new IllegalStateException("Simulated failure");
-        })).isInstanceOf(IllegalStateException.class).hasMessage("Simulated failure");
-
-        OrderEntity persisted = readOrder(id);
-        assertThat(persisted.getStatus()).isEqualTo(OrderStatus.PAYMENT_IN_PROGRESS);
-        assertThat(persisted.getVersion()).isEqualTo(initialVersion);
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = OrderStatus.class, names = "PAYMENT_IN_PROGRESS", mode = EnumSource.Mode.EXCLUDE)
-    public void shouldRejectPendingTransitionFromOtherStates(OrderStatus state) {
-        UUID id = persistOrder(state);
-        Long initialVersion = readOrder(id).getVersion();
-
-        assertThatThrownBy(() -> orderInternalApi.markAsPending(id))
-                .isInstanceOf(InvalidOrderStateException.class);
-
-        OrderEntity persisted = readOrder(id);
-        assertThat(persisted.getStatus()).isEqualTo(state);
-        assertThat(persisted.getVersion()).isEqualTo(initialVersion);
-    }
-
-    private static Stream<Consumer<OrderInternalApi>> operationsRequiringExistingOrder() {
-        UUID missingId = UUID.randomUUID();
-        return Stream.of(
-                api -> api.markAsPaymentInProgress(missingId),
-                api -> api.markAsPending(missingId),
-                api -> api.getAllOrderItemsFromOrder(missingId),
-                api -> api.markAsPaid(missingId),
-                api -> api.getOrderById(missingId),
-                api -> api.validateOrderExists(missingId),
-                api -> api.validateCanReceivePayment(missingId),
-                api -> api.getOrderDataForPayment(missingId));
-    }
-
-    private static Stream<Arguments> rejectPaymentStates() {
-        return Stream.of(
-                Arguments.of(OrderStatus.PAID, OrderAlreadyPaidException.class),
-                Arguments.of(OrderStatus.CANCELLED, OrderAlreadyCancelledException.class),
-                Arguments.of(OrderStatus.EXPIRED, OrderAlreadyExpiredException.class),
-                Arguments.of(OrderStatus.PAYMENT_IN_PROGRESS, InvalidOrderStateException.class),
-                Arguments.of(OrderStatus.REFUNDED, InvalidOrderStateException.class));
-    }
+    /*
+     *
+     * getAllOrderItemsFromOrder
+     *
+     */
 
     @Test
     void shouldReturnPersistedOrderItemsInsideCallerTransactionWithoutChangingOrder() {
@@ -323,6 +379,34 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
 
         assertThat(orderItemResponses).hasSize(1);
         assertThat(orderItemResponses.get(0).orderId()).isEqualTo(orderId);
+    }
+
+    /*
+     *
+     * ALL METHODS
+     *
+     */
+
+    @ParameterizedTest
+    @MethodSource("operationsRequiringExistingOrder")
+    public void shouldRejectMissingOrder(Consumer<OrderInternalApi> operation) {
+
+        assertThatThrownBy(() -> operation.accept(orderInternalApi)).isInstanceOf(OrderNotFoundException.class);
+
+    }
+
+    private static Stream<Consumer<OrderInternalApi>> operationsRequiringExistingOrder() {
+        UUID missingId = UUID.randomUUID();
+        return Stream.of(
+                api -> api.markAsRefunded(missingId),
+                api -> api.markAsPaymentInProgress(missingId),
+                api -> api.markAsPending(missingId),
+                api -> api.getAllOrderItemsFromOrder(missingId),
+                api -> api.markAsPaid(missingId),
+                api -> api.getOrderById(missingId),
+                api -> api.validateOrderExists(missingId),
+                api -> api.validateCanReceivePayment(missingId),
+                api -> api.getOrderDataForPayment(missingId));
     }
 
     private UUID persistOrder(OrderStatus state) {
@@ -363,6 +447,24 @@ public class OrderInternalApiIntegrationTest extends PostgresContainer {
 
             return orderRepository.findById(id).orElseThrow();
         });
+    }
+
+    private static Stream<Arguments> rejectPaymentStates() {
+        return Stream.of(
+                Arguments.of(OrderStatus.PAID, OrderAlreadyPaidException.class),
+                Arguments.of(OrderStatus.CANCELLED, OrderAlreadyCancelledException.class),
+                Arguments.of(OrderStatus.EXPIRED, OrderAlreadyExpiredException.class),
+                Arguments.of(OrderStatus.PAYMENT_IN_PROGRESS, InvalidOrderStateException.class),
+                Arguments.of(OrderStatus.REFUNDED, InvalidOrderStateException.class));
+    }
+
+    private static Stream<Arguments> rejectMarkAsPaidStates() {
+        return Stream.of(
+                Arguments.of(OrderStatus.PENDING_PAYMENT, InvalidOrderStateException.class),
+                Arguments.of(OrderStatus.PAID, OrderAlreadyPaidException.class),
+                Arguments.of(OrderStatus.CANCELLED, OrderAlreadyCancelledException.class),
+                Arguments.of(OrderStatus.EXPIRED, OrderAlreadyExpiredException.class),
+                Arguments.of(OrderStatus.REFUNDED, InvalidOrderStateException.class));
     }
 
 }
