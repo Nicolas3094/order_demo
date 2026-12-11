@@ -3,10 +3,13 @@ package com.orders.messages.orders_demo.app.payment.internal.refund;
 import java.util.Objects;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import com.orders.messages.orders_demo.app.payment.api.PaymentRefundResponse;
 import com.orders.messages.orders_demo.app.payment.api.RefundStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidWebhookPayloadException;
@@ -20,6 +23,8 @@ import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProvi
  */
 @Service
 public class PaymentRefundTransitionService {
+    private static final Logger LOGGER = LoggerFactory.getLogger(PaymentRefundTransitionService.class);
+
     private final PaymentRefundRepository paymentRefundRepository;
 
     public PaymentRefundTransitionService(PaymentRefundRepository paymentRefundRepository) {
@@ -34,13 +39,15 @@ public class PaymentRefundTransitionService {
      *
      * @param refundProviderResult normalized provider data, with amounts in major units
      * @param paymentRefundId      ID of the local refund
+     * @return the current refund details, including unchanged success for delayed results
      * @throws PaymentRefundNotFoundException if the local refund does not exist
      * @throws InvalidWebhookPayloadException if a required field is missing or blank
      * @throws InvalidPaymentStateException   if data differs or the state change is invalid
      * @throws IllegalStateException          if the received status cannot be applied
      */
     @Transactional
-    public void transitionRefundState(RefundProviderResult refundProviderResult, UUID paymentRefundId) {
+    public PaymentRefundResponse transitionRefundState(
+            RefundProviderResult refundProviderResult, UUID paymentRefundId) {
         Objects.requireNonNull(refundProviderResult, "Refund provider result is required.");
 
         var persistedRefund = paymentRefundRepository.findByIdForUpdate(paymentRefundId)
@@ -54,7 +61,8 @@ public class PaymentRefundTransitionService {
                         || providerRefundStatus == RefundStatus.REQUIRES_ACTION);
 
         if (isDelayedProviderEvent) {
-            return;
+            LOGGER.warn("Is a delayed event.");
+            return PaymentRefundMapper.toResponse(persistedRefund);
         }
 
         switch (providerRefundStatus) {
@@ -69,7 +77,7 @@ public class PaymentRefundTransitionService {
             default -> throw new IllegalStateException("Unknown refund status.");
         }
 
-        paymentRefundRepository.save(persistedRefund);
+        return PaymentRefundMapper.toResponse(paymentRefundRepository.save(persistedRefund));
     }
 
     /**

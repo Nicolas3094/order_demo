@@ -55,15 +55,18 @@ class PaymentRefundTransitionServiceTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = { " ", "\t\n" })
-    void transitionRefundState_WhenProviderReferenceIsMissingOrBlank_ShouldRejectWithoutChanges(String providerRefundId) {
+    void transitionRefundState_WhenProviderReferenceIsMissingOrBlank_ShouldRejectWithoutChanges(
+            String providerRefundId) {
         var refundResult = new RefundProviderResult(
-                RefundStatus.SUCCEEDED, providerRefundId, PAYMENT_REFERENCE, new BigDecimal("246.00"), Currency.MXN, null);
+                RefundStatus.SUCCEEDED, providerRefundId, PAYMENT_REFERENCE, new BigDecimal("246.00"), Currency.MXN,
+                null);
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
 
         Throwable transitionFailure = catchThrowable(
                 () -> paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId));
 
-        assertThat(transitionFailure).isInstanceOf(InvalidWebhookPayloadException.class).hasMessage("Refund provider reference is required.");
+        assertThat(transitionFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Refund provider reference is required.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
         verify(paymentRefundRepository, never()).save(any());
@@ -72,15 +75,18 @@ class PaymentRefundTransitionServiceTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = { " ", "\t\n" })
-    void transitionRefundState_WhenPaymentReferenceIsMissingOrBlank_ShouldRejectWithoutChanges(String paymentReference) {
+    void transitionRefundState_WhenPaymentReferenceIsMissingOrBlank_ShouldRejectWithoutChanges(
+            String paymentReference) {
         var refundResult = new RefundProviderResult(
-                RefundStatus.SUCCEEDED, REFUND_REFERENCE, paymentReference, new BigDecimal("246.00"), Currency.MXN, null);
+                RefundStatus.SUCCEEDED, REFUND_REFERENCE, paymentReference, new BigDecimal("246.00"), Currency.MXN,
+                null);
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
 
         Throwable transitionFailure = catchThrowable(
                 () -> paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId));
 
-        assertThat(transitionFailure).isInstanceOf(InvalidWebhookPayloadException.class).hasMessage("Refund payment reference is required.");
+        assertThat(transitionFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Refund payment reference is required.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
         verify(paymentRefundRepository, never()).save(any());
@@ -95,7 +101,8 @@ class PaymentRefundTransitionServiceTest {
         Throwable transitionFailure = catchThrowable(
                 () -> paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId));
 
-        assertThat(transitionFailure).isInstanceOf(InvalidWebhookPayloadException.class).hasMessage("Refund amount is required.");
+        assertThat(transitionFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Refund amount is required.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
         verify(paymentRefundRepository, never()).save(any());
@@ -110,7 +117,8 @@ class PaymentRefundTransitionServiceTest {
         Throwable transitionFailure = catchThrowable(
                 () -> paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId));
 
-        assertThat(transitionFailure).isInstanceOf(InvalidWebhookPayloadException.class).hasMessage("Refund currency is required.");
+        assertThat(transitionFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Refund currency is required.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
         verify(paymentRefundRepository, never()).save(any());
@@ -125,7 +133,8 @@ class PaymentRefundTransitionServiceTest {
         Throwable transitionFailure = catchThrowable(
                 () -> paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId));
 
-        assertThat(transitionFailure).isInstanceOf(InvalidWebhookPayloadException.class).hasMessage("Refund status is required.");
+        assertThat(transitionFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Refund status is required.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
         verify(paymentRefundRepository, never()).save(any());
@@ -137,9 +146,12 @@ class PaymentRefundTransitionServiceTest {
         var refundResult = new RefundProviderResult(receivedStatus, REFUND_REFERENCE, PAYMENT_REFERENCE,
                 new BigDecimal("246.0000"), Currency.MXN, "declined");
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
 
-        paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
+        assertThat(paymentRefundResponse.status()).isEqualTo(paymentRefund.getStatus());
+        assertThat(paymentRefundResponse.id()).isEqualTo(paymentRefund.getId());
         assertThat(paymentRefund.getStatus()).isEqualTo(receivedStatus);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(REFUND_REFERENCE);
         verify(paymentRefundRepository).save(paymentRefund);
@@ -151,9 +163,12 @@ class PaymentRefundTransitionServiceTest {
         paymentRefund = createRefundEntity(provider);
         var refundResult = createRefundResult(RefundStatus.SUCCEEDED);
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
 
-        paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
+        assertThat(paymentRefundResponse.status()).isEqualTo(paymentRefund.getStatus());
+        assertThat(paymentRefundResponse.id()).isEqualTo(paymentRefund.getId());
         assertThat(paymentRefund.getProvider()).isEqualTo(provider);
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(REFUND_REFERENCE);
@@ -164,9 +179,12 @@ class PaymentRefundTransitionServiceTest {
     void transitionRefundState_WhenFailureIsConfirmed_ShouldRecordReason() {
         var refundResult = createRefundResult(RefundStatus.FAILED);
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
 
-        paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
+        assertThat(paymentRefundResponse.status()).isEqualTo(paymentRefund.getStatus());
+        assertThat(paymentRefundResponse.id()).isEqualTo(paymentRefund.getId());
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.FAILED);
         assertThat(paymentRefund.getFailureReason()).isEqualTo("declined");
     }
@@ -261,13 +279,18 @@ class PaymentRefundTransitionServiceTest {
 
     @ParameterizedTest
     @EnumSource(value = RefundStatus.class, names = { "PENDING", "REQUIRES_ACTION" })
-    void transitionRefundState_WhenResultIsDelayedAfterSuccess_ShouldKeepSuccessWithoutSaving(RefundStatus receivedStatus) {
+    void transitionRefundState_WhenResultIsDelayedAfterSuccess_ShouldKeepSuccessWithoutSaving(
+            RefundStatus receivedStatus) {
         paymentRefund.markAsSucceeded(REFUND_REFERENCE);
         var refundResult = createRefundResult(receivedStatus);
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
 
-        paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
+        assertThat(paymentRefundResponse.status()).isEqualTo(RefundStatus.SUCCEEDED);
+        assertThat(paymentRefundResponse.id()).isEqualTo(paymentRefundId);
+        assertThat(paymentRefundResponse.amount()).isEqualByComparingTo(paymentRefund.getAmount());
+        assertThat(paymentRefundResponse.currency()).isEqualTo(paymentRefund.getCurrency());
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(REFUND_REFERENCE);
         verify(paymentRefundRepository, never()).save(any());
@@ -278,9 +301,12 @@ class PaymentRefundTransitionServiceTest {
         paymentRefund.markAsSucceeded(REFUND_REFERENCE);
         var refundResult = createRefundResult(RefundStatus.SUCCEEDED);
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
 
-        paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
+        assertThat(paymentRefundResponse.status()).isEqualTo(paymentRefund.getStatus());
+        assertThat(paymentRefundResponse.id()).isEqualTo(paymentRefund.getId());
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(REFUND_REFERENCE);
         assertThat(paymentRefund.getFailureReason()).isNull();
@@ -291,9 +317,12 @@ class PaymentRefundTransitionServiceTest {
         paymentRefund.markAsSucceeded(REFUND_REFERENCE);
         var refundResult = createRefundResult(RefundStatus.FAILED);
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
+        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
 
-        paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
+        assertThat(paymentRefundResponse.status()).isEqualTo(paymentRefund.getStatus());
+        assertThat(paymentRefundResponse.id()).isEqualTo(paymentRefund.getId());
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.FAILED);
         assertThat(paymentRefund.getFailureReason()).isEqualTo("declined");
         verify(paymentRefundRepository).save(paymentRefund);
@@ -301,7 +330,8 @@ class PaymentRefundTransitionServiceTest {
 
     @ParameterizedTest
     @EnumSource(value = RefundStatus.class, names = { "PENDING", "REQUIRES_ACTION" })
-    void transitionRefundState_WhenDelayedReferenceDiffers_ShouldRejectBeforeIgnoringStatus(RefundStatus receivedStatus) {
+    void transitionRefundState_WhenDelayedReferenceDiffers_ShouldRejectBeforeIgnoringStatus(
+            RefundStatus receivedStatus) {
         paymentRefund.markAsSucceeded(REFUND_REFERENCE);
         var refundResult = new RefundProviderResult(receivedStatus, "another-refund", PAYMENT_REFERENCE,
                 new BigDecimal("246.00"), Currency.MXN, null);

@@ -193,9 +193,13 @@ class PaymentRefundTransitionServiceIntegrationTest extends PostgresContainer {
         var refundResult = new RefundProviderResult(RefundStatus.SUCCEEDED, PROVIDER_REFUND_ID, PAYMENT_REFERENCE,
                 new BigDecimal("246.0000"), Currency.MXN, null);
 
-        paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
         var persistedRefund = readRefund();
+        assertThat(paymentRefundResponse.id()).isEqualTo(paymentRefundId);
+        assertThat(paymentRefundResponse.status()).isEqualTo(persistedRefund.getStatus());
+        assertThat(paymentRefundResponse.amount()).isEqualByComparingTo(persistedRefund.getAmount());
+        assertThat(paymentRefundResponse.currency()).isEqualTo(persistedRefund.getCurrency());
         assertThat(persistedRefund.getProvider()).isEqualTo(PaymentProvider.PAYPAL);
         assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertThat(persistedRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
@@ -210,8 +214,12 @@ class PaymentRefundTransitionServiceIntegrationTest extends PostgresContainer {
         var refundBeforeNotification = readRefund();
         var refundResult = createRefundResult(receivedStatus);
 
-        paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
+        assertThat(paymentRefundResponse.id()).isEqualTo(paymentRefundId);
+        assertThat(paymentRefundResponse.status()).isEqualTo(RefundStatus.SUCCEEDED);
+        assertThat(paymentRefundResponse.amount()).isEqualByComparingTo(refundBeforeNotification.getAmount());
+        assertThat(paymentRefundResponse.updatedAt()).isEqualTo(refundBeforeNotification.getUpdatedAt());
         assertSucceededRefundUnchanged(refundBeforeNotification);
     }
 
@@ -221,9 +229,13 @@ class PaymentRefundTransitionServiceIntegrationTest extends PostgresContainer {
         var refundBeforeNotification = readRefund();
         var refundResult = createRefundResult(RefundStatus.FAILED);
 
-        paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
+        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
         var persistedRefund = readRefund();
+        assertThat(paymentRefundResponse.id()).isEqualTo(paymentRefundId);
+        assertThat(paymentRefundResponse.status()).isEqualTo(persistedRefund.getStatus());
+        assertThat(paymentRefundResponse.amount()).isEqualByComparingTo(persistedRefund.getAmount());
+        assertThat(paymentRefundResponse.currency()).isEqualTo(persistedRefund.getCurrency());
         assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.FAILED);
         assertThat(persistedRefund.getFailureReason()).isEqualTo("declined");
         assertThat(persistedRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
