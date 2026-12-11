@@ -33,11 +33,11 @@ public class PaymentRefundTransitionService {
      * Provider references and state changes are committed together.
      *
      * @param refundProviderResult normalized provider data, with amounts in major units
-     * @param paymentRefundId ID of the local refund
+     * @param paymentRefundId      ID of the local refund
      * @throws PaymentRefundNotFoundException if the local refund does not exist
      * @throws InvalidWebhookPayloadException if a required field is missing or blank
-     * @throws InvalidPaymentStateException if data differs or the state change is invalid
-     * @throws IllegalStateException if the received status cannot be applied
+     * @throws InvalidPaymentStateException   if data differs or the state change is invalid
+     * @throws IllegalStateException          if the received status cannot be applied
      */
     @Transactional
     public void transitionRefundState(RefundProviderResult refundProviderResult, UUID paymentRefundId) {
@@ -50,7 +50,8 @@ public class PaymentRefundTransitionService {
 
         var providerRefundStatus = refundProviderResult.status();
         boolean isDelayedProviderEvent = persistedRefund.getStatus() == RefundStatus.SUCCEEDED
-                && (providerRefundStatus == RefundStatus.PENDING || providerRefundStatus == RefundStatus.REQUIRES_ACTION);
+                && (providerRefundStatus == RefundStatus.PENDING
+                        || providerRefundStatus == RefundStatus.REQUIRES_ACTION);
 
         if (isDelayedProviderEvent) {
             return;
@@ -58,7 +59,9 @@ public class PaymentRefundTransitionService {
 
         switch (providerRefundStatus) {
             case PENDING -> persistedRefund.markAsPending(refundProviderResult.providerRefundId());
-            case SUCCEEDED -> persistedRefund.markAsSucceeded(refundProviderResult.providerRefundId());
+            case SUCCEEDED -> {
+                persistedRefund.markAsSucceeded(refundProviderResult.providerRefundId());
+            }
             case FAILED -> persistedRefund.markAsFailed(
                     refundProviderResult.providerRefundId(), refundProviderResult.failureReason());
             case REQUIRES_ACTION -> persistedRefund.markAsRequiresAction(refundProviderResult.providerRefundId());
