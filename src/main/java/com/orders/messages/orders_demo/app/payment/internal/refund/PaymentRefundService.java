@@ -3,6 +3,8 @@ package com.orders.messages.orders_demo.app.payment.internal.refund;
 import java.util.UUID;
 import java.util.function.Consumer;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -29,6 +31,8 @@ import com.stripe.exception.StripeException;
  */
 @Service
 public class PaymentRefundService {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(PaymentRefundService.class);
 
     private final StripeRefundService stripeRefundService;
     private final PaymentAttemptRepository paymentAttemptRepository;
@@ -66,11 +70,18 @@ public class PaymentRefundService {
             throw new IllegalStateException("Refund coordination must run outside a database transaction.");
         }
 
+        LOGGER.info("Initializing refund for order {} and payment {}.", orderId, paymentId);
         var validatedRefund = recoverOrCreateRefundPayment(orderId, paymentId);
+        LOGGER.info("Refund {} is ready for payment {} with status {}.",
+                validatedRefund.getId(), paymentId, validatedRefund.getStatus());
 
         return switch (validatedRefund.getStatus()) {
             case CREATED -> handleWithStripe(validatedRefund);
-            default -> PaymentRefundMapper.toResponse(validatedRefund);
+            default -> {
+                LOGGER.info("Returning stored refund {} with status {} without another provider request.",
+                        validatedRefund.getId(), validatedRefund.getStatus());
+                yield PaymentRefundMapper.toResponse(validatedRefund);
+            }
         };
     }
 
@@ -86,11 +97,13 @@ public class PaymentRefundService {
         }
 
         try {
+            LOGGER.info("Requesting Stripe refund for local refund {}.", validatedRefund.getId());
             var response = stripeRefundService.createRefund(
                     validatedRefund.getId(),
                     validatedRefund.getProviderPaymentRef());
 
             var refundStatus = RefundStatus.getFromName(response.getStatus());
+            LOGGER.info("Stripe returned status {} for refund {}.", refundStatus, validatedRefund.getId());
 
             if (!StringUtils.hasText(response.getId())) {
                 throw new InvalidPaymentStateException("Provider refund ID is empty.");
@@ -131,6 +144,9 @@ public class PaymentRefundService {
             };
 
         } catch (StripeException e) {
+            LOGGER.warn("Stripe refund request failed for refund {}; the provider outcome may be unknown. "
+                    + "HTTP status={}, code={}, requestId={}.",
+                    validatedRefund.getId(), e.getStatusCode(), e.getCode(), e.getRequestId());
             throw new PaymentProviderException("Refunding error with Stripe.", e);
         }
     }
@@ -157,9 +173,12 @@ public class PaymentRefundService {
                             throw new InvalidPaymentStateException("Invalid provider refund ID.");
                         }
 
+                        LOGGER.debug("Ignoring delayed status {} for succeeded refund {}.", stripeStatus, refundId);
                         return PaymentRefundMapper.toResponse(persistedRefund);
                     }
 
+                    LOGGER.debug("Applying provider status {} to refund {} with current status {}.",
+                            stripeStatus, refundId, persistedRefund.getStatus());
                     consumer.accept(persistedRefund);
 
                     return PaymentRefundMapper.toResponse(paymentRefundRepository.save(persistedRefund));
@@ -203,6 +222,7 @@ public class PaymentRefundService {
                     throw new InvalidPaymentStateException("Refunded payment must come from the requested payment.");
                 }
 
+                LOGGER.debug("Reusing refund {} for payment {}.", existentRefund.getId(), paymentId);
                 return existentRefund;
             }
 
@@ -211,40 +231,49 @@ public class PaymentRefundService {
                     .idempotencyKey(paymentAttempt.getIdempotencyKey())
                     .build();
 
+            LOGGER.debug("Preparing a new local refund for payment {}.", paymentId);
             return paymentRefundRepository.save(newRefund);
         });
     }
 
     @Transactional
-    public PaymentRefundEntity recoverRefundPayment(UUID orderId, UUID paymentId) {
+    public PaymentRefundEntity recoverRefundPayment(UUID orderId, UUID paymentId, UUID refundId) {
 
-        PaymentAttemptEntity paymentAttempt = paymentAttemptRepository.findByIdForUpdate(paymentId)
-                .orElseThrow(PaymentNotFoundException::new);
+        LOGGER.debug("Checking refund {} for recovery, order {} and payment {}.", refundId, orderId, paymentId);
+        var refund = paymentRefundRepository.findByIdForUpdate(refundId)
+                .orElseThrow(PaymentRefundNotFoundException::new);
 
-        if (PaymentStatus.SUCCEEDED != paymentAttempt.getStatus()) {
+        var refundPaymentAttempt = refund.getPaymentAttempt();
+
+        if (!refundPaymentAttempt.getId().equals(paymentId)) {
+            throw new PaymentNotFoundException("Payment ID does not match with persisted refund.");
+        }
+
+        if (!orderId.equals(refundPaymentAttempt.getOrderId())) {
+            throw new PaymentNotFoundException("Order Id is different from persisted payment.");
+        }
+
+        if (RefundStatus.SUCCEEDED == refund.getStatus()
+                || RefundStatus.FAILED == refund.getStatus()
+                || RefundStatus.CANCELLED == refund.getStatus()) {
+            throw new InvalidPaymentStateException("Only 'open' refunds can be recovered.");
+        }
+
+        if (refund.getProviderRefundId() != null) {
+            throw new InvalidPaymentStateException("Refund has already a provider refund ID.");
+        }
+
+        if (PaymentStatus.SUCCEEDED != refundPaymentAttempt.getStatus()) {
             throw new InvalidPaymentStateException("Only succeeded payments can be refunded.");
         }
 
-        if (PaymentProvider.STRIPE != paymentAttempt.getProvider()) {
-            throw new InvalidPaymentStateException("Refund is currently supported only for STRIPE.");
-        }
-
-        if (!orderId.equals(paymentAttempt.getOrderId())) {
-            throw new PaymentNotFoundException();
-        }
-
-        if (!StringUtils.hasText(paymentAttempt.getIdempotencyKey())) {
+        if (!StringUtils.hasText(refundPaymentAttempt.getIdempotencyKey())) {
             throw new InvalidPaymentStateException("Payment must have idempotency key.");
         }
 
-        var existentRefund = paymentRefundRepository.findByIdempotencyKey(paymentAttempt.getIdempotencyKey())
-                .orElseThrow(PaymentRefundNotFoundException::new);
-
-        if (!existentRefund.getPaymentAttempt().getId().equals(paymentAttempt.getId())) {
-            throw new InvalidPaymentStateException("Refunded payment must come from the requested payment.");
-        }
-
-        return existentRefund;
+        LOGGER.debug("Refund {} is eligible for provider reference recovery with status {}.",
+                refundId, refund.getStatus());
+        return refund;
     }
 
 }

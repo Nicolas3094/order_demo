@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -373,34 +374,37 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
     }
 
     @ParameterizedTest
-    @EnumSource(value = RefundStatus.class, names = "UNKNOWN", mode = EnumSource.Mode.EXCLUDE)
-    void shouldReadExistingRefundForRecoveryWithoutChangingPersistedDataOrCallingStripe(RefundStatus refundStatus) {
-        UUID refundId = persistExistingRefund(refundStatus);
+    @EnumSource(value = RefundStatus.class, names = { "CREATED", "PENDING", "REQUIRES_ACTION" })
+    void shouldReadOpenRefundWithoutProviderReferenceWithoutChangingPersistedData(RefundStatus refundStatus) {
+        UUID refundId = persistRecoverableRefund(refundStatus);
         var refundBeforeRecovery = readRefund();
 
-        var recoveredRefund = paymentRefundService.recoverRefundPayment(orderId, paymentId);
+        var recoveredRefund = paymentRefundService.recoverRefundPayment(orderId, paymentId, refundId);
 
-        var persistedRefund = readRefund();
         assertThat(recoveredRefund.getId()).isEqualTo(refundId);
-        assertThat(recoveredRefund.getPaymentAttempt().getId()).isEqualTo(paymentId);
         assertThat(recoveredRefund.getStatus()).isEqualTo(refundStatus);
-        assertThat(recoveredRefund.getProviderRefundId()).isEqualTo(refundBeforeRecovery.getProviderRefundId());
-        assertThat(recoveredRefund.getProviderPaymentRef()).isEqualTo(PROVIDER_PAYMENT_REF);
-        assertThat(persistedRefund.getStatus()).isEqualTo(refundBeforeRecovery.getStatus());
-        assertThat(persistedRefund.getFailureReason()).isEqualTo(refundBeforeRecovery.getFailureReason());
-        assertThat(persistedRefund.getAmount()).isEqualByComparingTo("246.00");
-        assertThat(persistedRefund.getCurrency()).isEqualTo(Currency.MXN);
-        assertThat(persistedRefund.getCreatedAt()).isEqualTo(refundBeforeRecovery.getCreatedAt());
-        assertThat(persistedRefund.getUpdatedAt()).isEqualTo(refundBeforeRecovery.getUpdatedAt());
-        assertThat(persistedRefund.getVersion()).isEqualTo(refundBeforeRecovery.getVersion());
-        assertThat(findRefundsForPayment()).hasSize(1);
-        assertThat(stripeStub.receivedRequests()).isEmpty();
-        assertOriginalPaymentAndOrderUnchanged();
+        assertThat(recoveredRefund.getProviderRefundId()).isNull();
+        assertRecoveryLeftRefundUnchanged(refundBeforeRecovery);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = PaymentProvider.class, names = { "STRIPE", "PAYPAL" })
+    void shouldReadRecoverableRefundIndependentlyOfProvider(PaymentProvider paymentProvider) {
+        replaceOriginalPayment(PaymentStatus.SUCCEEDED, paymentProvider);
+        UUID refundId = persistRecoverableRefund(RefundStatus.CREATED);
+        var refundBeforeRecovery = readRefund();
+
+        var recoveredRefund = paymentRefundService.recoverRefundPayment(orderId, paymentId, refundId);
+
+        assertThat(recoveredRefund.getProvider()).isEqualTo(paymentProvider);
+        assertRecoveryLeftRefundUnchanged(refundBeforeRecovery);
     }
 
     @Test
-    void shouldRejectRecoveryWhenRefundDoesNotExistWithoutCreatingOne() {
-        Throwable recoveryFailure = catchThrowable(() -> paymentRefundService.recoverRefundPayment(orderId, paymentId));
+    void shouldRejectMissingRefundWithoutCreatingOne() {
+        UUID missingRefundId = UUID.randomUUID();
+
+        Throwable recoveryFailure = catchThrowable(() -> paymentRefundService.recoverRefundPayment(orderId, paymentId, missingRefundId));
 
         assertThat(recoveryFailure).isExactlyInstanceOf(PaymentRefundNotFoundException.class)
                 .hasMessage("Payment refund not found.");
@@ -410,119 +414,141 @@ class PaymentRefundServiceIntegrationTest extends PostgresContainer {
     }
 
     @Test
-    void shouldRejectRecoveryWhenPaymentDoesNotExistWithoutChangingExistingRefund() {
-        persistExistingRefund(RefundStatus.PENDING);
+    void shouldRejectRecoveryForDifferentPaymentWithoutChangingRefundAssociation() {
+        UUID refundId = persistRecoverableRefund(RefundStatus.CREATED);
         var refundBeforeRecovery = readRefund();
-        UUID missingPaymentId = UUID.randomUUID();
+        UUID anotherPaymentId = UUID.randomUUID();
 
-        Throwable recoveryFailure = catchThrowable(
-                () -> paymentRefundService.recoverRefundPayment(orderId, missingPaymentId));
+        Throwable recoveryFailure = catchThrowable(() -> paymentRefundService.recoverRefundPayment(orderId, anotherPaymentId, refundId));
 
-        var persistedRefund = readRefund();
         assertThat(recoveryFailure).isExactlyInstanceOf(PaymentNotFoundException.class)
-                .hasMessage("Payment attempt not found.");
-        assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.PENDING);
-        assertThat(persistedRefund.getVersion()).isEqualTo(refundBeforeRecovery.getVersion());
-        assertThat(persistedRefund.getUpdatedAt()).isEqualTo(refundBeforeRecovery.getUpdatedAt());
-        assertThat(stripeStub.receivedRequests()).isEmpty();
-        assertOriginalPaymentAndOrderUnchanged();
+                .hasMessage("Payment ID does not match with persisted refund.");
+        assertRecoveryLeftRefundUnchanged(refundBeforeRecovery);
     }
 
     @Test
-    void shouldRejectRecoveryForAnotherOrderWithoutChangingExistingRefund() {
-        persistExistingRefund(RefundStatus.PENDING);
+    void shouldRejectRecoveryForDifferentOrderWithoutChangingRefund() {
+        UUID refundId = persistRecoverableRefund(RefundStatus.CREATED);
         var refundBeforeRecovery = readRefund();
         UUID anotherOrderId = UUID.randomUUID();
 
-        Throwable recoveryFailure = catchThrowable(
-                () -> paymentRefundService.recoverRefundPayment(anotherOrderId, paymentId));
+        Throwable recoveryFailure = catchThrowable(() -> paymentRefundService.recoverRefundPayment(anotherOrderId, paymentId, refundId));
 
-        var persistedRefund = readRefund();
-        assertThat(recoveryFailure).isExactlyInstanceOf(PaymentNotFoundException.class);
-        assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.PENDING);
-        assertThat(persistedRefund.getProviderRefundId()).isEqualTo(PROVIDER_REFUND_ID);
-        assertThat(persistedRefund.getVersion()).isEqualTo(refundBeforeRecovery.getVersion());
-        assertThat(persistedRefund.getUpdatedAt()).isEqualTo(refundBeforeRecovery.getUpdatedAt());
-        assertThat(stripeStub.receivedRequests()).isEmpty();
-        assertOriginalPaymentAndOrderUnchanged();
+        assertThat(recoveryFailure).isExactlyInstanceOf(PaymentNotFoundException.class)
+                .hasMessage("Order Id is different from persisted payment.");
+        assertRecoveryLeftRefundUnchanged(refundBeforeRecovery);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RefundStatus.class, names = { "SUCCEEDED", "FAILED", "CANCELLED" })
+    void shouldRejectRecoveryOfTerminalRefundWithoutChangingPersistedState(RefundStatus refundStatus) {
+        UUID refundId = persistExistingRefund(refundStatus);
+        var refundBeforeRecovery = readRefund();
+
+        Throwable recoveryFailure = catchThrowable(() -> paymentRefundService.recoverRefundPayment(orderId, paymentId, refundId));
+
+        assertThat(recoveryFailure).isExactlyInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Only 'open' refunds can be recovered.");
+        assertRecoveryLeftRefundUnchanged(refundBeforeRecovery);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RefundStatus.class, names = { "PENDING", "REQUIRES_ACTION" })
+    void shouldRejectRecoveryWhenProviderReferenceAlreadyExistsWithoutChangingRefund(RefundStatus refundStatus) {
+        UUID refundId = persistExistingRefund(refundStatus);
+        var refundBeforeRecovery = readRefund();
+
+        Throwable recoveryFailure = catchThrowable(() -> paymentRefundService.recoverRefundPayment(orderId, paymentId, refundId));
+
+        assertThat(recoveryFailure).isExactlyInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Refund has already a provider refund ID.");
+        assertRecoveryLeftRefundUnchanged(refundBeforeRecovery);
     }
 
     @ParameterizedTest
     @EnumSource(value = PaymentStatus.class, names = "SUCCEEDED", mode = EnumSource.Mode.EXCLUDE)
-    void shouldRejectRecoveryForPaymentThatDidNotSucceedWithoutCreatingRefund(PaymentStatus paymentStatus) {
-        replaceOriginalPayment(paymentStatus, PaymentProvider.STRIPE);
+    void shouldRejectRecoveryWhenOriginalPaymentNoLongerSucceeded(PaymentStatus paymentStatus) {
+        UUID refundId = persistRecoverableRefund(RefundStatus.CREATED);
+        transactionTemplate.executeWithoutResult(transactionStatus -> entityManager.createQuery(
+                "update PaymentAttemptEntity payment set payment.status = :status where payment.id = :paymentId")
+                .setParameter("status", paymentStatus)
+                .setParameter("paymentId", paymentId)
+                .executeUpdate());
+        var refundBeforeRecovery = readRefund();
 
-        Throwable recoveryFailure = catchThrowable(() -> paymentRefundService.recoverRefundPayment(orderId, paymentId));
+        Throwable recoveryFailure = catchThrowable(() -> paymentRefundService.recoverRefundPayment(orderId, paymentId, refundId));
 
-        var persistedPayment = paymentAttemptRepository.findById(paymentId).orElseThrow();
         assertThat(recoveryFailure).isExactlyInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Only succeeded payments can be refunded.");
-        assertThat(persistedPayment.getStatus()).isEqualTo(paymentStatus);
-        assertThat(findRefundsForPayment()).isEmpty();
+        var persistedRefund = readRefund();
+        assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
+        assertThat(persistedRefund.getVersion()).isEqualTo(refundBeforeRecovery.getVersion());
+        assertThat(persistedRefund.getUpdatedAt()).isEqualTo(refundBeforeRecovery.getUpdatedAt());
+        assertThat(paymentAttemptRepository.findById(paymentId).orElseThrow().getStatus()).isEqualTo(paymentStatus);
         assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
     @ParameterizedTest
-    @EnumSource(value = PaymentProvider.class, names = { "PAYPAL", "NONE" })
-    void shouldRejectRecoveryForUnsupportedProviderWithoutCreatingRefund(PaymentProvider paymentProvider) {
-        replaceOriginalPayment(PaymentStatus.SUCCEEDED, paymentProvider);
-
-        Throwable recoveryFailure = catchThrowable(() -> paymentRefundService.recoverRefundPayment(orderId, paymentId));
-
-        var persistedPayment = paymentAttemptRepository.findById(paymentId).orElseThrow();
-        assertThat(recoveryFailure).isExactlyInstanceOf(InvalidPaymentStateException.class)
-                .hasMessage("Refund is currently supported only for STRIPE.");
-        assertThat(persistedPayment.getProvider()).isEqualTo(paymentProvider);
-        assertThat(findRefundsForPayment()).isEmpty();
-        assertThat(stripeStub.receivedRequests()).isEmpty();
-    }
-
-    @Test
-    void shouldRejectRecoveryWhenRefundKeyBelongsToAnotherPaymentWithoutChangingAssociation() {
-        UUID anotherPaymentId = transactionTemplate.execute(transactionStatus -> {
-            var anotherPayment = paymentAttemptRepository.saveAndFlush(PaymentAttemptEntity.builder()
-                    .orderId(orderId)
-                    .provider(PaymentProvider.STRIPE)
-                    .providerRef("pi_other_" + UUID.randomUUID())
-                    .status(PaymentStatus.SUCCEEDED)
-                    .idempotencyKey(UUID.randomUUID().toString())
-                    .amount(new BigDecimal("246.00"))
-                    .currency(Currency.MXN)
-                    .build());
-            additionalPaymentIds.add(anotherPayment.getId());
-            paymentRefundRepository.saveAndFlush(PaymentRefundEntity.builder()
-                    .paymentAttempt(anotherPayment)
-                    .idempotencyKey(paymentIdempotencyKey)
-                    .build());
-            return anotherPayment.getId();
-        });
+    @ValueSource(strings = { "", " ", "\t" })
+    void shouldRejectRecoveryWhenOriginalPaymentKeyIsBlankWithoutChangingRefund(String paymentKey) {
+        UUID refundId = persistRecoverableRefund(RefundStatus.CREATED);
+        transactionTemplate.executeWithoutResult(transactionStatus -> entityManager.createQuery(
+                "update PaymentAttemptEntity payment set payment.idempotencyKey = :paymentKey where payment.id = :paymentId")
+                .setParameter("paymentKey", paymentKey)
+                .setParameter("paymentId", paymentId)
+                .executeUpdate());
         var refundBeforeRecovery = readRefund();
 
-        Throwable recoveryFailure = catchThrowable(() -> paymentRefundService.recoverRefundPayment(orderId, paymentId));
+        Throwable recoveryFailure = catchThrowable(() -> paymentRefundService.recoverRefundPayment(orderId, paymentId, refundId));
 
-        var persistedRefund = readRefund();
         assertThat(recoveryFailure).isExactlyInstanceOf(InvalidPaymentStateException.class)
-                .hasMessage("Refunded payment must come from the requested payment.");
-        assertThat(persistedRefund.getPaymentAttempt().getId()).isEqualTo(anotherPaymentId);
-        assertThat(persistedRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
-        assertThat(persistedRefund.getVersion()).isEqualTo(refundBeforeRecovery.getVersion());
-        assertThat(persistedRefund.getUpdatedAt()).isEqualTo(refundBeforeRecovery.getUpdatedAt());
-        assertThat(findRefundsForPayment()).isEmpty();
-        assertThat(stripeStub.receivedRequests()).isEmpty();
-        assertOriginalPaymentAndOrderUnchanged();
+                .hasMessage("Payment must have idempotency key.");
+        assertRecoveryLeftRefundUnchanged(refundBeforeRecovery);
+        assertThat(paymentAttemptRepository.findById(paymentId).orElseThrow().getIdempotencyKey()).isEqualTo(paymentKey);
     }
 
     @Test
     void shouldReadSameRefundOnRepeatedRecoveryWithoutCreatingAnotherOperation() {
-        UUID refundId = persistExistingRefund(RefundStatus.CREATED);
+        UUID refundId = persistRecoverableRefund(RefundStatus.CREATED);
+        var refundBeforeRecovery = readRefund();
 
-        var firstRecoveredRefund = paymentRefundService.recoverRefundPayment(orderId, paymentId);
-        var repeatedRecoveredRefund = paymentRefundService.recoverRefundPayment(orderId, paymentId);
+        var firstRecoveredRefund = paymentRefundService.recoverRefundPayment(orderId, paymentId, refundId);
+        var repeatedRecoveredRefund = paymentRefundService.recoverRefundPayment(orderId, paymentId, refundId);
 
         assertThat(firstRecoveredRefund.getId()).isEqualTo(refundId);
         assertThat(repeatedRecoveredRefund.getId()).isEqualTo(refundId);
-        assertThat(repeatedRecoveredRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
-        assertThat(repeatedRecoveredRefund.getVersion()).isEqualTo(firstRecoveredRefund.getVersion());
+        assertRecoveryLeftRefundUnchanged(refundBeforeRecovery);
+    }
+
+    private UUID persistRecoverableRefund(RefundStatus refundStatus) {
+        return transactionTemplate.execute(transactionStatus -> {
+            var originalPayment = paymentAttemptRepository.findById(paymentId).orElseThrow();
+            var paymentRefund = PaymentRefundEntity.builder()
+                    .paymentAttempt(originalPayment)
+                    .idempotencyKey(paymentIdempotencyKey)
+                    .build();
+            UUID refundId = paymentRefundRepository.saveAndFlush(paymentRefund).getId();
+            entityManager.createQuery("update PaymentRefundEntity refund set refund.status = :status where refund.id = :refundId")
+                    .setParameter("status", refundStatus)
+                    .setParameter("refundId", refundId)
+                    .executeUpdate();
+            entityManager.clear();
+            return refundId;
+        });
+    }
+
+    private void assertRecoveryLeftRefundUnchanged(PaymentRefundEntity refundBeforeRecovery) {
+        var persistedRefund = readRefund();
+        assertThat(persistedRefund.getId()).isEqualTo(refundBeforeRecovery.getId());
+        assertThat(persistedRefund.getPaymentAttempt().getId()).isEqualTo(paymentId);
+        assertThat(persistedRefund.getStatus()).isEqualTo(refundBeforeRecovery.getStatus());
+        assertThat(persistedRefund.getProviderRefundId()).isEqualTo(refundBeforeRecovery.getProviderRefundId());
+        assertThat(persistedRefund.getFailureReason()).isEqualTo(refundBeforeRecovery.getFailureReason());
+        assertThat(persistedRefund.getAmount()).isEqualByComparingTo("246.00");
+        assertThat(persistedRefund.getCurrency()).isEqualTo(Currency.MXN);
+        assertThat(persistedRefund.getCreatedAt()).isEqualTo(refundBeforeRecovery.getCreatedAt());
+        assertThat(persistedRefund.getUpdatedAt()).isEqualTo(refundBeforeRecovery.getUpdatedAt());
+        assertThat(persistedRefund.getVersion()).isEqualTo(refundBeforeRecovery.getVersion());
         assertThat(findRefundsForPayment()).hasSize(1);
         assertThat(stripeStub.receivedRequests()).isEmpty();
         assertOriginalPaymentAndOrderUnchanged();
