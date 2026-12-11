@@ -38,18 +38,18 @@ import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemEntity;
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
-import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutRequest;
-import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutResponse;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutRequest;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
 import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.stripe.exception.ApiConnectionException;
-import com.stripe.exception.StripeException;
 
 import jakarta.persistence.EntityManager;
 
@@ -184,7 +184,7 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
                 .thenReturn(new StripeCheckoutResponse(checkoutId, CHECKOUT_URL));
 
         assertThatThrownBy(() -> paymentCheckoutService.createCheckout(orderId, createPaymentRequest))
-                .isSameAs(connectionFailure);
+                .isInstanceOf(PaymentProviderException.class).hasCause(connectionFailure);
         var uncertainPayment = paymentRepository.findByIdempotencyKey(createPaymentRequest.idempotencyKey())
                 .orElseThrow();
         assertThat(uncertainPayment.getStatus()).isEqualTo(PaymentStatus.PROCESSING);
@@ -326,11 +326,7 @@ class PaymentCheckoutIntegrationTest extends PostgresContainer {
     @Test
     void shouldRejectCallerTransactionBeforeCreatingAttempt() {
         assertThatThrownBy(() -> transactionTemplate.executeWithoutResult(transactionStatus -> {
-            try {
-                paymentCheckoutService.createCheckout(orderId, createPaymentRequest);
-            } catch (StripeException unexpectedFailure) {
-                throw new AssertionError(unexpectedFailure);
-            }
+            paymentCheckoutService.createCheckout(orderId, createPaymentRequest);
         })).isInstanceOf(IllegalStateException.class);
 
         assertThat(paymentRepository.findByOrderId(orderId)).isEmpty();

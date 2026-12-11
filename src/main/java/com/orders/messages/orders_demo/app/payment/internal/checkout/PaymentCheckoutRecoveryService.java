@@ -8,24 +8,22 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
-import com.stripe.exception.StripeException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
+import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderGatewayResolver;
 
 /** Recovers a missing checkout association without creating another local attempt or reserving stock again. */
 @Service
-// TODO: Usar gateways para el checkout, no proveedores especificos.
 public class PaymentCheckoutRecoveryService {
     private final PaymentCheckoutStateService checkoutStateService;
-    private final StripeCheckoutService stripeCheckoutService;
+    private final CheckoutProviderGatewayResolver checkoutGatewayResolver;
 
     public PaymentCheckoutRecoveryService(PaymentCheckoutStateService checkoutStateService,
-            StripeCheckoutService stripeCheckoutService) {
+            CheckoutProviderGatewayResolver checkoutGatewayResolver) {
         this.checkoutStateService = checkoutStateService;
-        this.stripeCheckoutService = stripeCheckoutService;
+        this.checkoutGatewayResolver = checkoutGatewayResolver;
     }
 
     /**
-     * Repeats the saved Stripe request with the same idempotency key and stores its response.
+     * Repeats the saved provider request with the same idempotency key and stores its response.
      * The read transaction ends before the remote call. Association uses another short transaction.
      * Old attempts or attempts without a saved request are left unchanged for manual confirmation.
      *
@@ -33,7 +31,7 @@ public class PaymentCheckoutRecoveryService {
      * @param paymentId local attempt to recover
      * @return the saved checkout, or empty when automatic recovery is not safe
      * @throws IllegalStateException    if called inside a database transaction
-     * @throws PaymentProviderException if Stripe cannot be reached
+     * @throws PaymentProviderException if the provider request fails
      */
     public Optional<PaymentCheckoutResponse> recoverCheckout(UUID orderId, UUID paymentId) {
 
@@ -57,18 +55,9 @@ public class PaymentCheckoutRecoveryService {
                     checkoutData.checkoutUrl()));
         }
 
-        try {
-            var recoveredCheckout = stripeCheckoutService.createCheckoutSession(checkoutData.checkoutRequest());
-
-            return Optional.of(checkoutStateService.associateCheckout(
-                    orderId,
-                    paymentId,
-                    checkoutData.provider(),
-                    recoveredCheckout.sessionId(),
-                    recoveredCheckout.checkoutUrl()));
-
-        } catch (StripeException providerFailure) {
-            throw new PaymentProviderException("Cannot recover Stripe checkout.", providerFailure);
-        }
+        var gateway = checkoutGatewayResolver.resolve(checkoutData.provider());
+        var recoveredCheckout = gateway.createCheckout(checkoutData.checkoutRequest());
+        return Optional.of(checkoutStateService.associateCheckout(
+                orderId, paymentId, checkoutData.provider(), recoveredCheckout.providerCheckoutId(), recoveredCheckout.checkoutUrl()));
     }
 }

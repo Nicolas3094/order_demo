@@ -8,9 +8,9 @@ import org.hibernate.annotations.OnDelete;
 import org.hibernate.annotations.OnDeleteAction;
 
 import com.orders.messages.orders_demo.app.common.enums.Currency;
-import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutRequest;
+import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderRequest;
+import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderPolicy;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
-import com.stripe.Stripe;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -23,7 +23,7 @@ import jakarta.persistence.MapsId;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 
-/** Stores the first checkout request before Stripe is called. Its values are never replaced on retry. */
+/** Stores the first checkout request before the provider is called. Its values are never replaced on retry. */
 @Entity
 @Table(name = "payment_checkout_request")
 public class PaymentCheckoutRequestEntity {
@@ -53,15 +53,16 @@ public class PaymentCheckoutRequestEntity {
     protected PaymentCheckoutRequestEntity() {
     }
 
-    PaymentCheckoutRequestEntity(PaymentAttemptEntity payment, StripeCheckoutRequest request, Instant preparedAt) {
+    PaymentCheckoutRequestEntity(PaymentAttemptEntity payment, CheckoutProviderRequest request, Instant preparedAt,
+            CheckoutProviderPolicy policy) {
         this.payment = payment;
         this.amount = request.amount();
         this.currency = request.currency();
         this.successUrl = request.successUrl();
         this.cancelUrl = request.cancelUrl();
         this.preparedAt = preparedAt;
-        this.apiVersion = Stripe.API_VERSION;
-        this.requestVersion = 1;
+        this.apiVersion = policy.apiVersion();
+        this.requestVersion = policy.requestVersion();
     }
 
     public Instant getPreparedAt() {
@@ -69,11 +70,11 @@ public class PaymentCheckoutRequestEntity {
     }
 
     /** New request formats must use a new version; old requests must not be rebuilt with changed parameters. */
-    public boolean usesCurrentRequestFormat() {
-        return requestVersion == 1 && Stripe.API_VERSION.equals(apiVersion);
+    public boolean usesCurrentRequestFormat(CheckoutProviderPolicy policy) {
+        return requestVersion == policy.requestVersion() && policy.apiVersion().equals(apiVersion);
     }
 
-    public StripeCheckoutRequest toStripeRequest() {
-        return new StripeCheckoutRequest(paymentId, amount, currency, successUrl, cancelUrl);
+    public CheckoutProviderRequest toProviderRequest() {
+        return new CheckoutProviderRequest(paymentId, amount, currency, successUrl, cancelUrl);
     }
 }

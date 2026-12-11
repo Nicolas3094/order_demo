@@ -3,7 +3,6 @@ package com.orders.messages.orders_demo.app.payment.internal.checkout;
 import java.util.UUID;
 import java.util.Optional;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 
 import org.springframework.stereotype.Service;
@@ -12,8 +11,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
-import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutRequest;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeProperties;
+import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderRequest;
+import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderPolicy;
+import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderGatewayResolver;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptRepository;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentStatus;
@@ -23,23 +23,21 @@ import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAt
 
 /** Owns short local checkout transactions; no external provider is called while a row is locked. */
 @Service
-// TODO: Usar gateways para el checkout, no proveedores especificos.
 public class PaymentCheckoutStateService {
     private final PaymentAttemptRepository paymentRepository;
     private final PaymentAttemptTransitionService paymentTransitionService;
     private final PaymentCheckoutRequestRepository checkoutRequestRepository;
-    private final StripeProperties stripeProperties;
+    private final CheckoutProviderGatewayResolver checkoutGatewayResolver;
     private final Clock clock;
-    private static final Duration RECOVERY_WINDOW = Duration.ofHours(23);
 
     public PaymentCheckoutStateService(PaymentAttemptRepository paymentRepository,
             PaymentAttemptTransitionService paymentTransitionService,
-            PaymentCheckoutRequestRepository checkoutRequestRepository, StripeProperties stripeProperties,
+            PaymentCheckoutRequestRepository checkoutRequestRepository, CheckoutProviderGatewayResolver checkoutGatewayResolver,
             Clock clock) {
         this.paymentRepository = paymentRepository;
         this.paymentTransitionService = paymentTransitionService;
         this.checkoutRequestRepository = checkoutRequestRepository;
-        this.stripeProperties = stripeProperties;
+        this.checkoutGatewayResolver = checkoutGatewayResolver;
         this.clock = clock;
     }
 
@@ -75,9 +73,9 @@ public class PaymentCheckoutStateService {
                 .orElseThrow(() -> new InvalidPaymentStateException(
                         "Original checkout request is not available for recovery."));
 
-        validateRecoveryWindow(storedRequest);
+        validateRecoveryWindow(storedRequest, payment.getProvider());
 
-        return checkoutData(payment, storedRequest.toStripeRequest());
+        return checkoutData(payment, storedRequest.toProviderRequest());
     }
 
     /**
@@ -107,7 +105,7 @@ public class PaymentCheckoutStateService {
 
     /**
      * Reads a stored request without changing it. Missing or old requests cannot be replayed automatically.
-     * The 23-hour limit leaves a margin before Stripe may remove its idempotency result after 24 hours.
+     * The selected provider defines the replay window and compatible request versions.
      */
     @Transactional(readOnly = true)
     public Optional<PaymentCheckoutData> findRecoverableCheckout(UUID orderId, UUID paymentId) {
@@ -118,7 +116,7 @@ public class PaymentCheckoutStateService {
             throw new PaymentNotFoundException();
         }
 
-        if (payment.getProvider() != PaymentProvider.STRIPE || payment.getStatus() != PaymentStatus.PROCESSING) {
+        if (payment.getStatus() != PaymentStatus.PROCESSING) {
             return Optional.empty();
         }
 
@@ -126,9 +124,10 @@ public class PaymentCheckoutStateService {
             return Optional.of(checkoutData(payment, null));
         }
 
-        return checkoutRequestRepository.findById(paymentId)
-                .filter(this::isWithinRecoveryWindow)
-                .map(request -> checkoutData(payment, request.toStripeRequest()));
+        return checkoutGatewayResolver.find(payment.getProvider())
+                .flatMap(gateway -> checkoutRequestRepository.findById(paymentId)
+                        .filter(request -> isWithinRecoveryWindow(request, gateway.policy()))
+                        .map(request -> checkoutData(payment, request.toProviderRequest())));
     }
 
     private void storeFirstRequest(PaymentAttemptEntity payment) {
@@ -137,33 +136,25 @@ public class PaymentCheckoutStateService {
             return;
         }
 
-        if (!StringUtils.hasText(stripeProperties.successUrl()) || !StringUtils.hasText(stripeProperties.cancelUrl())) {
-            throw new IllegalStateException("Stripe return URLs are required before preparing a checkout.");
-        }
-
-        var request = new StripeCheckoutRequest(
-                payment.getId(),
-                payment.getAmount(),
-                payment.getCurrency(),
-                stripeProperties.successUrl(),
-                stripeProperties.cancelUrl());
-
-        checkoutRequestRepository.save(new PaymentCheckoutRequestEntity(payment, request, clock.instant()));
+        var policy = checkoutGatewayResolver.resolve(payment.getProvider()).policy();
+        var request = policy.prepareRequest(payment.getId(), payment.getAmount(), payment.getCurrency());
+        checkoutRequestRepository.save(new PaymentCheckoutRequestEntity(payment, request, clock.instant(), policy));
     }
 
-    private boolean isWithinRecoveryWindow(PaymentCheckoutRequestEntity request) {
+    private boolean isWithinRecoveryWindow(PaymentCheckoutRequestEntity request, CheckoutProviderPolicy policy) {
         Instant now = clock.instant();
-        return request.usesCurrentRequestFormat() && !now.isBefore(request.getPreparedAt())
-                && now.isBefore(request.getPreparedAt().plus(RECOVERY_WINDOW));
+        return request.usesCurrentRequestFormat(policy) && !now.isBefore(request.getPreparedAt())
+                && now.isBefore(request.getPreparedAt().plus(policy.recoveryWindow()));
     }
 
-    private void validateRecoveryWindow(PaymentCheckoutRequestEntity request) {
-        if (!isWithinRecoveryWindow(request)) {
+    private void validateRecoveryWindow(PaymentCheckoutRequestEntity request, PaymentProvider provider) {
+        var policy = checkoutGatewayResolver.resolve(provider).policy();
+        if (!isWithinRecoveryWindow(request, policy)) {
             throw new InvalidPaymentStateException("Checkout recovery requires manual provider confirmation.");
         }
     }
 
-    private PaymentCheckoutData checkoutData(PaymentAttemptEntity payment, StripeCheckoutRequest request) {
+    private PaymentCheckoutData checkoutData(PaymentAttemptEntity payment, CheckoutProviderRequest request) {
         return new PaymentCheckoutData(payment.getId(),
                 payment.getProvider(),
                 payment.getAmount(),

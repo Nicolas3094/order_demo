@@ -15,11 +15,10 @@ import com.orders.messages.orders_demo.app.payment.internal.checkout.PaymentChec
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 import com.orders.messages.orders_demo.app.payment.internal.refund.PaymentRefundService;
-import com.stripe.exception.StripeException;
 
 /**
  * Provides payment attempt queries and delegates checkout initialization to
- * {@link PaymentCheckoutService}. Checkout may contact Stripe; its coordinator owns
+ * {@link PaymentCheckoutService}. Checkout may contact the provider; its coordinator owns
  * the local transaction boundaries and performs the remote request outside them.
  * Callers are responsible for authorization and email verification where required.
  */
@@ -52,29 +51,24 @@ public class PaymentAttemptService {
 
     /**
      * Creates or reuses a payment attempt and returns its persisted checkout association.
-     * The coordinator prepares the local payment, requests a Stripe session when needed,
+     * The coordinator prepares the local payment, requests a provider checkout when needed,
      * and stores the association before returning. This method adds no transaction boundary.
      *
      * <p>
      * A provider error does not prove that no remote session was created. The current
-     * implementation translates Stripe failures into {@link PaymentProviderException}
+     * gateway translates provider failures into {@link PaymentProviderException}
      * without cancelling the local attempt or restoring stock.
      * </p>
      *
      * @param orderId        order to pay; the caller must verify ownership and email verification
      * @param paymentRequest provider and idempotency key used to create or reuse the attempt
      * @return the persisted checkout identifier and URL for the payment attempt
-     * @throws PaymentProviderException if the provider or payment state is incompatible, or Stripe reports an error
+     * @throws PaymentProviderException if the provider or payment state is incompatible, or the provider reports an error
      * @throws IllegalStateException    if checkout runs inside an existing database transaction
      * @see PaymentCheckoutService#createCheckout(UUID, CreatePaymentAttemptRequest)
      */
     public PaymentCheckoutResponse initializeCheckout(UUID orderId, CreatePaymentAttemptRequest paymentRequest) {
-        try {
-            return paymentCheckoutService.createCheckout(orderId, paymentRequest);
-        } catch (StripeException e) {
-            throw new PaymentProviderException(
-                    "Payment checkout could not be initialized. Retry with the same idempotency key.", e);
-        }
+        return paymentCheckoutService.createCheckout(orderId, paymentRequest);
     }
 
     /**

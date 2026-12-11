@@ -8,32 +8,30 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import com.orders.messages.orders_demo.app.payment.api.CreatePaymentAttemptRequest;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
-import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.internal.creation.PaymentAttemptCreationService;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPaymentStateException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
-import com.stripe.exception.StripeException;
+import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderGatewayResolver;
+import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 
 /** Coordinates committed local payment preparation, external checkout, and committed association. */
 @Service
-// TODO: Usar gateways para el checkout, no proveedores especificos.
 public class PaymentCheckoutService {
     private final PaymentAttemptCreationService paymentCreationService;
     private final PaymentCheckoutStateService checkoutStateService;
-    private final StripeCheckoutService stripeCheckoutService;
+    private final CheckoutProviderGatewayResolver checkoutGatewayResolver;
 
     public PaymentCheckoutService(PaymentAttemptCreationService paymentCreationService,
-            PaymentCheckoutStateService checkoutStateService, StripeCheckoutService stripeCheckoutService) {
+            PaymentCheckoutStateService checkoutStateService, CheckoutProviderGatewayResolver checkoutGatewayResolver) {
         this.paymentCreationService = paymentCreationService;
         this.checkoutStateService = checkoutStateService;
-        this.stripeCheckoutService = stripeCheckoutService;
+        this.checkoutGatewayResolver = checkoutGatewayResolver;
     }
 
     /**
-     * Creates or reuses an attempt, prepares PROCESSING in a short transaction, calls Stripe without
+     * Creates or reuses an attempt, prepares PROCESSING in a short transaction, calls the provider without
      * a database transaction, then stores the checkout in another transaction before returning its URL.
      * Existing associations skip the external request. Retries use the same local attempt ID and thus
-     * the same Stripe idempotency key even after timeouts or association failures.
+     * the same provider idempotency key even after timeouts or association failures.
      *
      * <p>
      * Failures do not imply that no session exists remotely. They propagate without cancelling
@@ -45,10 +43,9 @@ public class PaymentCheckoutService {
      * @return the checkout association committed to the local database
      * @throws IllegalStateException        if called inside an existing database transaction
      * @throws InvalidPaymentStateException if provider or payment state is incompatible
-     * @throws StripeException              if the external request fails, including uncertain connection outcomes
+     * @throws PaymentProviderException     if the external request fails, including uncertain connection outcomes
      */
-    public PaymentCheckoutResponse createCheckout(UUID orderId, CreatePaymentAttemptRequest createPaymentRequest)
-            throws StripeException {
+    public PaymentCheckoutResponse createCheckout(UUID orderId, CreatePaymentAttemptRequest createPaymentRequest) {
 
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Checkout coordination must run outside a database transaction.");
@@ -57,9 +54,7 @@ public class PaymentCheckoutService {
         Objects.requireNonNull(orderId, "Order ID is required.");
         Objects.requireNonNull(createPaymentRequest, "Payment request is required.");
 
-        if (PaymentProvider.STRIPE != createPaymentRequest.provider()) {
-            throw new InvalidPaymentStateException("Checkout is currently supported only for STRIPE.");
-        }
+        var gateway = checkoutGatewayResolver.resolve(createPaymentRequest.provider());
 
         var paymentResponse = paymentCreationService.createPaymentAttempt(orderId, createPaymentRequest);
 
@@ -74,13 +69,13 @@ public class PaymentCheckoutService {
                     checkoutData.checkoutUrl());
         }
 
-        var stripeCheckoutResponse = stripeCheckoutService.createCheckoutSession(checkoutData.checkoutRequest());
+        var checkoutResult = gateway.createCheckout(checkoutData.checkoutRequest());
 
         return checkoutStateService.associateCheckout(
                 orderId,
                 checkoutData.paymentAttemptId(),
                 checkoutData.provider(),
-                stripeCheckoutResponse.sessionId(),
-                stripeCheckoutResponse.checkoutUrl());
+                checkoutResult.providerCheckoutId(),
+                checkoutResult.checkoutUrl());
     }
 }

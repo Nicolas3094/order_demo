@@ -1,5 +1,9 @@
 package com.orders.messages.orders_demo.app.payment.internal;
 
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutResponse;
+
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutRequest;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.mockito.ArgumentMatchers.*;

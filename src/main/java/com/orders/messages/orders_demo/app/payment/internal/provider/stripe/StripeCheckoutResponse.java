@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.payment.api;
+package com.orders.messages.orders_demo.app.payment.internal.provider.stripe;
 
 /**
  * External session data to persist before presenting the checkout to the customer.

@@ -6,8 +6,6 @@ import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutRequest;
-import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutResponse;
 import com.stripe.StripeClient;
 import com.stripe.exception.StripeException;
 import com.stripe.net.RequestOptions;

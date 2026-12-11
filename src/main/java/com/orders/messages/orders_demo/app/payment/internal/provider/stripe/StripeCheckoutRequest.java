@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.payment.api;
+package com.orders.messages.orders_demo.app.payment.internal.provider.stripe;
 
 import java.math.BigDecimal;
 import java.util.UUID;

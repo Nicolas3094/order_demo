@@ -14,6 +14,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -24,12 +26,12 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.payment.api.PaymentCheckoutResponse;
 import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
-import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutRequest;
-import com.orders.messages.orders_demo.app.payment.api.StripeCheckoutResponse;
+import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderRequest;
+import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderResult;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeCheckoutService;
-import com.stripe.exception.ApiConnectionException;
+import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderGateway;
+import com.orders.messages.orders_demo.app.payment.internal.provider.CheckoutProviderGatewayResolver;
 
 @ExtendWith(MockitoExtension.class)
 class PaymentCheckoutRecoveryServiceTest {
@@ -38,20 +40,22 @@ class PaymentCheckoutRecoveryServiceTest {
     @Mock
     private PaymentCheckoutStateService checkoutStateService;
     @Mock
-    private StripeCheckoutService stripeCheckoutService;
+    private CheckoutProviderGateway checkoutGateway;
+    @Mock
+    private CheckoutProviderGatewayResolver checkoutGatewayResolver;
     @InjectMocks
     private PaymentCheckoutRecoveryService checkoutRecoveryService;
 
     private UUID orderId;
     private UUID paymentId;
-    private StripeCheckoutRequest savedRequest;
+    private CheckoutProviderRequest savedRequest;
     private PaymentCheckoutData checkoutData;
 
     @BeforeEach
     void setUp() {
         orderId = UUID.randomUUID();
         paymentId = UUID.randomUUID();
-        savedRequest = new StripeCheckoutRequest(paymentId,
+        savedRequest = new CheckoutProviderRequest(paymentId,
                 new BigDecimal("246.00"),
                 Currency.MXN,
                 "https://original.example/success",
@@ -65,13 +69,34 @@ class PaymentCheckoutRecoveryServiceTest {
                 savedRequest);
     }
 
+    @ParameterizedTest
+    @EnumSource(value = PaymentProvider.class, names = { "STRIPE", "PAYPAL" })
+    void recoverCheckout_WhenProviderDiffers_ShouldUseGatewayForStoredProvider(PaymentProvider paymentProvider) {
+        var storedCheckout = new PaymentCheckoutData(paymentId, paymentProvider, savedRequest.amount(),
+                savedRequest.currency(), null, null, savedRequest);
+        var providerResult = new CheckoutProviderResult(CHECKOUT_ID, CHECKOUT_URL);
+        var expectedCheckout = new PaymentCheckoutResponse(paymentId, paymentProvider, CHECKOUT_ID, CHECKOUT_URL);
+        when(checkoutStateService.findRecoverableCheckout(orderId, paymentId)).thenReturn(Optional.of(storedCheckout));
+        when(checkoutGatewayResolver.resolve(paymentProvider)).thenReturn(checkoutGateway);
+        when(checkoutGateway.createCheckout(savedRequest)).thenReturn(providerResult);
+        when(checkoutStateService.associateCheckout(orderId, paymentId, paymentProvider, CHECKOUT_ID, CHECKOUT_URL))
+                .thenReturn(expectedCheckout);
+
+        var recoveredCheckout = checkoutRecoveryService.recoverCheckout(orderId, paymentId);
+
+        assertThat(recoveredCheckout).containsSame(expectedCheckout);
+        verify(checkoutGatewayResolver).resolve(paymentProvider);
+        verify(checkoutGateway).createCheckout(savedRequest);
+    }
+
     @Test
     void recoverCheckout_WhenOriginalRequestIsAvailable_ShouldReplayAndReturnCommittedAssociation() throws Exception {
-        var recoveredSession = new StripeCheckoutResponse(CHECKOUT_ID, CHECKOUT_URL);
+        var recoveredSession = new CheckoutProviderResult(CHECKOUT_ID, CHECKOUT_URL);
         var expectedCheckout = new PaymentCheckoutResponse(
                 paymentId, PaymentProvider.STRIPE, CHECKOUT_ID, CHECKOUT_URL);
         when(checkoutStateService.findRecoverableCheckout(orderId, paymentId)).thenReturn(Optional.of(checkoutData));
-        when(stripeCheckoutService.createCheckoutSession(savedRequest)).thenReturn(recoveredSession);
+        when(checkoutGatewayResolver.resolve(PaymentProvider.STRIPE)).thenReturn(checkoutGateway);
+        when(checkoutGateway.createCheckout(savedRequest)).thenReturn(recoveredSession);
         when(checkoutStateService.associateCheckout(
                 orderId, paymentId, PaymentProvider.STRIPE, CHECKOUT_ID, CHECKOUT_URL))
                 .thenReturn(expectedCheckout);
@@ -79,24 +104,24 @@ class PaymentCheckoutRecoveryServiceTest {
         var recoveredCheckout = checkoutRecoveryService.recoverCheckout(orderId, paymentId);
 
         assertThat(recoveredCheckout).containsSame(expectedCheckout);
-        verify(stripeCheckoutService).createCheckoutSession(savedRequest);
+        verify(checkoutGateway).createCheckout(savedRequest);
         verify(checkoutStateService).associateCheckout(
                 orderId, paymentId, PaymentProvider.STRIPE, CHECKOUT_ID, CHECKOUT_URL);
     }
 
     @Test
-    void recoverCheckout_WhenRecoveryIsNotSafe_ShouldLeaveAttemptUnchangedWithoutCallingStripe() {
+    void recoverCheckout_WhenRecoveryIsNotSafe_ShouldLeaveAttemptUnchangedWithoutCallingProvider() {
         when(checkoutStateService.findRecoverableCheckout(orderId, paymentId)).thenReturn(Optional.empty());
 
         var recoveredCheckout = checkoutRecoveryService.recoverCheckout(orderId, paymentId);
 
         assertThat(recoveredCheckout).isEmpty();
-        verifyNoInteractions(stripeCheckoutService);
+        verifyNoInteractions(checkoutGateway);
         verify(checkoutStateService, never()).associateCheckout(any(), any(), any(), any(), any());
     }
 
     @Test
-    void recoverCheckout_WhenCheckoutAlreadyExists_ShouldReturnItWithoutCallingStripe() {
+    void recoverCheckout_WhenCheckoutAlreadyExists_ShouldReturnItWithoutCallingProvider() {
         var existingCheckout = new PaymentCheckoutData(paymentId, PaymentProvider.STRIPE, savedRequest.amount(),
                 savedRequest.currency(), CHECKOUT_ID, CHECKOUT_URL, null);
         when(checkoutStateService.findRecoverableCheckout(orderId, paymentId))
@@ -106,20 +131,21 @@ class PaymentCheckoutRecoveryServiceTest {
 
         assertThat(recoveredCheckout).contains(new PaymentCheckoutResponse(
                 paymentId, PaymentProvider.STRIPE, CHECKOUT_ID, CHECKOUT_URL));
-        verifyNoInteractions(stripeCheckoutService);
+        verifyNoInteractions(checkoutGateway);
         verify(checkoutStateService, never()).associateCheckout(any(), any(), any(), any(), any());
     }
 
     @Test
-    void recoverCheckout_WhenStripeFails_ShouldPreserveCauseWithoutAssociatingCheckout() throws Exception {
-        var connectionFailure = new ApiConnectionException("Stripe response was lost.");
+    void recoverCheckout_WhenProviderFails_ShouldPreserveCauseWithoutAssociatingCheckout() throws Exception {
+        var connectionFailure = new PaymentProviderException("Stripe response was lost.");
         when(checkoutStateService.findRecoverableCheckout(orderId, paymentId)).thenReturn(Optional.of(checkoutData));
-        when(stripeCheckoutService.createCheckoutSession(savedRequest)).thenThrow(connectionFailure);
+        when(checkoutGatewayResolver.resolve(PaymentProvider.STRIPE)).thenReturn(checkoutGateway);
+        when(checkoutGateway.createCheckout(savedRequest)).thenThrow(connectionFailure);
 
         Throwable recoveryFailure = catchThrowable(() -> checkoutRecoveryService.recoverCheckout(orderId, paymentId));
 
         assertThat(recoveryFailure).isInstanceOf(PaymentProviderException.class)
-                .hasMessage("Cannot recover Stripe checkout.").hasCause(connectionFailure);
+                .isSameAs(connectionFailure);
         verify(checkoutStateService, never()).associateCheckout(any(), any(), any(), any(), any());
     }
 
@@ -127,8 +153,9 @@ class PaymentCheckoutRecoveryServiceTest {
     void recoverCheckout_WhenAssociationFails_ShouldNotReturnUncommittedCheckout() throws Exception {
         var storageFailure = new DataAccessResourceFailureException("Storage unavailable.");
         when(checkoutStateService.findRecoverableCheckout(orderId, paymentId)).thenReturn(Optional.of(checkoutData));
-        when(stripeCheckoutService.createCheckoutSession(savedRequest))
-                .thenReturn(new StripeCheckoutResponse(CHECKOUT_ID, CHECKOUT_URL));
+        when(checkoutGatewayResolver.resolve(PaymentProvider.STRIPE)).thenReturn(checkoutGateway);
+        when(checkoutGateway.createCheckout(savedRequest))
+                .thenReturn(new CheckoutProviderResult(CHECKOUT_ID, CHECKOUT_URL));
         when(checkoutStateService.associateCheckout(orderId, paymentId, PaymentProvider.STRIPE, CHECKOUT_ID,
                 CHECKOUT_URL))
                 .thenThrow(storageFailure);
@@ -139,14 +166,14 @@ class PaymentCheckoutRecoveryServiceTest {
     }
 
     @Test
-    void recoverCheckout_WhenPaymentDoesNotExist_ShouldPropagateFailureWithoutCallingStripe() {
+    void recoverCheckout_WhenPaymentDoesNotExist_ShouldPropagateFailureWithoutCallingProvider() {
         when(checkoutStateService.findRecoverableCheckout(orderId, paymentId))
                 .thenThrow(new PaymentNotFoundException());
 
         Throwable recoveryFailure = catchThrowable(() -> checkoutRecoveryService.recoverCheckout(orderId, paymentId));
 
         assertThat(recoveryFailure).isInstanceOf(PaymentNotFoundException.class);
-        verifyNoInteractions(stripeCheckoutService);
+        verifyNoInteractions(checkoutGateway);
     }
 
     @Test
@@ -160,7 +187,7 @@ class PaymentCheckoutRecoveryServiceTest {
 
             assertThat(recoveryFailure).isInstanceOf(IllegalStateException.class)
                     .hasMessage("Checkout recovery must run outside a database transaction.");
-            verifyNoInteractions(checkoutStateService, stripeCheckoutService);
+            verifyNoInteractions(checkoutStateService, checkoutGateway);
         } finally {
             TransactionSynchronizationManager.setActualTransactionActive(previousTransactionState);
         }
