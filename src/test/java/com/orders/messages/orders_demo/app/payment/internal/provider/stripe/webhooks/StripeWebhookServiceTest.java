@@ -773,14 +773,18 @@ class StripeWebhookServiceTest {
         String payload = webhookEvent.toString();
         String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
         when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+        when(stripeAmountConverter.toMajorUnits(24600L, "mxn")).thenReturn(new BigDecimal("246.00"));
 
         stripeWebhookService.handleWebhookEvent(payload, signatureHeader);
 
         verify(paymentRefundTransitionService).transitionRefundState(
-                argThat(stripeRefund -> "re_test_refund".equals(stripeRefund.getId())
-                        && stripeRefund.getMetadata().get("paymentRefundId").equals(paymentRefundId.toString())),
+                argThat(refundResult -> "re_test_refund".equals(refundResult.providerRefundId())
+                        && "pi_test_success".equals(refundResult.providerPaymentRef())
+                        && refundResult.amount().compareTo(new BigDecimal("246.00")) == 0
+                        && refundResult.currency() == Currency.MXN),
                 eq(paymentRefundId));
-        verifyNoInteractions(paymentAttemptRepository, paymentAttemptTransitionService, stripeAmountConverter);
+        verify(stripeAmountConverter).toMajorUnits(24600L, "mxn");
+        verifyNoInteractions(paymentAttemptRepository, paymentAttemptTransitionService);
     }
 
     private PaymentAttemptEntity createPaymentAttempt(UUID paymentId, UUID orderId, PaymentProvider provider) {

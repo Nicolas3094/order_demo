@@ -1,5 +1,6 @@
 package com.orders.messages.orders_demo.app.payment.internal.provider.stripe.webhooks;
 
+import java.math.BigDecimal;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -16,6 +17,7 @@ import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNo
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeConstants;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeAmountConverter;
 import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeProperties;
+import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeRefundMapper;
 import com.orders.messages.orders_demo.app.payment.internal.refund.PaymentRefundTransitionService;
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.stripe.exception.SignatureVerificationException;
@@ -108,8 +110,10 @@ public class StripeWebhookService {
         } catch (IllegalArgumentException e) {
             throw new InvalidWebhookPayloadException("Webhook 'paymentRefundId' must be a valid UUID.", e);
         }
+        BigDecimal convertedAmount = stripeAmountConverter.toMajorUnits(refund.getAmount(), refund.getCurrency());
 
-        paymentRefundTransitionService.transitionRefundState(refund, paymentRefundId);
+        paymentRefundTransitionService.transitionRefundState(
+                StripeRefundMapper.toResult(refund, convertedAmount), paymentRefundId);
 
     }
 
