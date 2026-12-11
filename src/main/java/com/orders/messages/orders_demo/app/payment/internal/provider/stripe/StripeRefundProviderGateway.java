@@ -2,6 +2,7 @@ package com.orders.messages.orders_demo.app.payment.internal.provider.stripe;
 
 import java.math.BigDecimal;
 import java.util.Objects;
+import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -15,6 +16,7 @@ import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentPr
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderGateway;
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderLookup;
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderResult;
+import com.orders.messages.orders_demo.app.payment.internal.refund.RefundRecoveryRequest;
 import com.stripe.StripeClient;
 import com.stripe.exception.StripeException;
 import com.stripe.model.Refund;
@@ -24,10 +26,19 @@ import com.stripe.model.Refund;
 public class StripeRefundProviderGateway implements RefundProviderGateway {
     private final StripeClient stripeClient;
     private final StripeAmountConverter stripeAmountConverter;
+    private final StripeRefundService stripeRefundService;
+    private static final String PAYMENT_REFUND_ID_KEY = "paymentRefundId";
 
-    public StripeRefundProviderGateway(StripeClient stripeClient, StripeAmountConverter stripeAmountConverter) {
+    public StripeRefundProviderGateway(StripeClient stripeClient, StripeAmountConverter stripeAmountConverter,
+            StripeRefundService stripeRefundService) {
         this.stripeClient = stripeClient;
         this.stripeAmountConverter = stripeAmountConverter;
+        this.stripeRefundService = stripeRefundService;
+    }
+
+    @Override
+    public PaymentProvider provider() {
+        return PaymentProvider.STRIPE;
     }
 
     /**
@@ -37,10 +48,10 @@ public class StripeRefundProviderGateway implements RefundProviderGateway {
      *
      * @param refundLookup local values expected for the provider refund
      * @return confirmed provider data, or UNKNOWN when no reliable result is available
-     * @throws NullPointerException if the lookup is null
-     * @throws IllegalStateException if a database transaction is active
+     * @throws NullPointerException         if the lookup is null
+     * @throws IllegalStateException        if a database transaction is active
      * @throws InvalidPaymentStateException if the requested provider is not Stripe
-     * @throws PaymentProviderException if the Stripe request fails
+     * @throws PaymentProviderException     if the Stripe request fails
      */
     @Override
     public RefundProviderResult lookupRefund(RefundProviderLookup refundLookup) {
@@ -68,11 +79,45 @@ public class StripeRefundProviderGateway implements RefundProviderGateway {
                 return unknownResult();
             }
 
-            BigDecimal refundAmount = stripeAmountConverter.toMajorUnits(stripeRefund.getAmount(), refundLookup.currency().getName());
+            BigDecimal refundAmount = stripeAmountConverter.toMajorUnits(stripeRefund.getAmount(),
+                    refundLookup.currency().getName());
             return new RefundProviderResult(refundStatus, stripeRefund.getId(), stripeRefund.getPaymentIntent(),
                     refundAmount, refundLookup.currency(), stripeRefund.getFailureReason());
         } catch (StripeException providerFailure) {
             throw new PaymentProviderException("Cannot reconcile Stripe refund.", providerFailure);
+        }
+    }
+
+    @Override
+    public RefundProviderResult recoverRefund(RefundRecoveryRequest refundRecoveryRequest) {
+
+        try {
+            String providerPaymentRef = refundRecoveryRequest.providerPaymentRef();
+            UUID refundId = refundRecoveryRequest.paymentRefundId();
+
+            var stripeRefund = stripeRefundService.retrieveStripeRefundFromMetadata(
+                    providerPaymentRef,
+                    /* metadataKey= */ PAYMENT_REFUND_ID_KEY,
+                    /* metadataValue= */ refundId.toString());
+
+            if (stripeRefund.isPresent()) {
+                return StripeRefundMapper.toResult(
+                        stripeRefund.get(),
+                        stripeAmountConverter.toMajorUnits(
+                                stripeRefund.get().getAmount(), stripeRefund.get().getCurrency()));
+            }
+            if (!refundRecoveryRequest.canRetryCreation()) {
+                return unknownResult();
+            }
+
+            var providerResult = stripeRefundService.createRefund(refundId, providerPaymentRef);
+
+            return StripeRefundMapper.toResult(
+                    providerResult,
+                    stripeAmountConverter.toMajorUnits(providerResult.getAmount(), providerResult.getCurrency()));
+
+        } catch (PaymentProviderException | StripeException providerFailure) {
+            throw new PaymentProviderException("Cannot recover Stripe refund.", providerFailure);
         }
     }
 
@@ -102,4 +147,5 @@ public class StripeRefundProviderGateway implements RefundProviderGateway {
     private RefundProviderResult unknownResult() {
         return new RefundProviderResult(RefundStatus.UNKNOWN, null, null, null, null, null);
     }
+
 }

@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.math.BigDecimal;
+import java.util.UUID;
+import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,6 +25,8 @@ import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.api.RefundStatus;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderLookup;
+import com.orders.messages.orders_demo.app.payment.internal.refund.RefundRecoveryRequest;
+import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderResult;
 import com.stripe.exception.ApiConnectionException;
 import com.stripe.exception.ApiException;
 import com.stripe.exception.InvalidRequestException;
@@ -30,6 +34,7 @@ import com.stripe.exception.InvalidRequestException;
 @SpringJUnitConfig(classes = {
         StripeHttpTestConfiguration.class,
         StripeAmountConverter.class,
+        StripeRefundService.class,
         StripeRefundProviderGateway.class
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -197,6 +202,158 @@ class StripeRefundProviderGatewayIntegrationTest {
             assertThat(stripeRequest.method()).isEqualTo("GET");
             assertThat(stripeRequest.path()).isEqualTo(REFUND_PATH);
         });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void shouldRecoverExistingRefundByMetadataRegardlessOfCreationPermission(boolean canRetryCreation) {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, canRetryCreation);
+        var existingRefundPayload = refundPayload();
+        existingRefundPayload.putObject("metadata").put("paymentRefundId", paymentRefundId.toString());
+        stripeStub.respondTo("GET", "/v1/refunds", 200, refundListPayload(existingRefundPayload, false));
+
+        var refundProviderResult = stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest);
+
+        assertRecoveredRefund(refundProviderResult, RefundStatus.SUCCEEDED);
+        assertMetadataLookupOnly();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RefundStatus.class, names = { "CREATED", "UNKNOWN" }, mode = EnumSource.Mode.EXCLUDE)
+    void shouldCreateRefundAfterEmptyLookupWhenCreationIsAllowed(RefundStatus refundStatus) throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, true);
+        var createdRefundPayload = refundPayload();
+        createdRefundPayload.put("status", refundStatus.getName());
+        stripeStub.respondTo("GET", "/v1/refunds", 200, emptyRefundListPayload());
+        stripeStub.respondTo("POST", "/v1/refunds", 200, createdRefundPayload.toString());
+
+        var refundProviderResult = stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest);
+
+        assertRecoveredRefund(refundProviderResult, refundStatus);
+        var lookupRequest = stripeStub.awaitRequest();
+        assertThat(lookupRequest.method()).isEqualTo("GET");
+        assertThat(lookupRequest.queryParameters()).containsEntry("payment_intent", PAYMENT_INTENT_ID);
+        var creationRequest = stripeStub.awaitRequest();
+        assertThat(creationRequest.method()).isEqualTo("POST");
+        assertThat(creationRequest.path()).isEqualTo("/v1/refunds");
+        assertThat(creationRequest.authorization()).isEqualTo("Bearer sk_test_local_http_stub");
+        assertThat(creationRequest.idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
+        assertThat(creationRequest.form()).containsEntry("payment_intent", PAYMENT_INTENT_ID)
+                .containsEntry("metadata[paymentRefundId]", paymentRefundId.toString())
+                .doesNotContainKeys("amount", "reason");
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @Test
+    void shouldReturnUnknownWithoutCreatingRefundWhenCreationIsNotAllowedAndNoMetadataMatches() {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, false);
+        stripeStub.respondTo("GET", "/v1/refunds", 200, emptyRefundListPayload());
+
+        var refundProviderResult = stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest);
+
+        assertThat(refundProviderResult).isEqualTo(
+                new RefundProviderResult(RefundStatus.UNKNOWN, null, null, null, null, null));
+        assertMetadataLookupOnly();
+    }
+
+    @Test
+    void shouldFollowMetadataPaginationAndRecoverRefundWithoutCreatingAnother() throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, false);
+        var unrelatedRefundPayload = refundPayload();
+        unrelatedRefundPayload.put("id", "re_unrelated");
+        unrelatedRefundPayload.putObject("metadata").put("paymentRefundId", UUID.randomUUID().toString());
+        var matchingRefundPayload = refundPayload();
+        matchingRefundPayload.putObject("metadata").put("paymentRefundId", paymentRefundId.toString());
+        stripeStub.respondTo("GET", "/v1/refunds",
+                Map.of("payment_intent", PAYMENT_INTENT_ID, "limit", "100"),
+                200, refundListPayload(unrelatedRefundPayload, true));
+        stripeStub.respondTo("GET", "/v1/refunds",
+                Map.of("payment_intent", PAYMENT_INTENT_ID, "limit", "100", "starting_after", "re_unrelated"),
+                200, refundListPayload(matchingRefundPayload, false));
+
+        var refundProviderResult = stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest);
+
+        assertRecoveredRefund(refundProviderResult, RefundStatus.SUCCEEDED);
+        assertThat(stripeStub.receivedRequests()).hasSize(2).allSatisfy(stripeRequest -> {
+            assertThat(stripeRequest.method()).isEqualTo("GET");
+            assertThat(stripeRequest.path()).isEqualTo("/v1/refunds");
+        });
+        stripeStub.awaitRequest();
+        assertThat(stripeStub.awaitRequest().queryParameters()).containsEntry("starting_after", "re_unrelated");
+    }
+
+    @Test
+    void shouldNotCreateRefundWhenMetadataLookupFails() {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, true);
+        stripeStub.respondTo("GET", "/v1/refunds", 500,
+                "{\"error\":{\"type\":\"api_error\",\"message\":\"Unavailable\"}}");
+
+        Throwable recoveryFailure = catchThrowable(() -> stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest));
+
+        assertThat(recoveryFailure).isInstanceOf(PaymentProviderException.class)
+                .hasMessage("Cannot recover Stripe refund.").hasCauseInstanceOf(ApiException.class);
+        assertMetadataLookupOnly();
+    }
+
+    @Test
+    void shouldPreserveProviderFailureWhenRefundCreationFails() throws Exception {
+        UUID paymentRefundId = UUID.randomUUID();
+        var refundRecoveryRequest = new RefundRecoveryRequest(paymentRefundId, PAYMENT_INTENT_ID, true);
+        stripeStub.respondTo("GET", "/v1/refunds", 200, emptyRefundListPayload());
+        stripeStub.respondTo("POST", "/v1/refunds", 400,
+                "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Cannot refund\"}}");
+
+        Throwable recoveryFailure = catchThrowable(() -> stripeRefundProviderGateway.recoverRefund(refundRecoveryRequest));
+
+        assertThat(recoveryFailure).isInstanceOf(PaymentProviderException.class)
+                .hasMessage("Cannot recover Stripe refund.").hasCauseInstanceOf(InvalidRequestException.class);
+        assertThat(stripeStub.awaitRequest().method()).isEqualTo("GET");
+        var creationRequest = stripeStub.awaitRequest();
+        assertThat(creationRequest.method()).isEqualTo("POST");
+        assertThat(creationRequest.idempotencyKey()).isEqualTo("refund:" + paymentRefundId);
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    private void assertRecoveredRefund(RefundProviderResult refundProviderResult, RefundStatus refundStatus) {
+        assertThat(refundProviderResult.status()).isEqualTo(refundStatus);
+        assertThat(refundProviderResult.providerRefundId()).isEqualTo(PROVIDER_REFUND_ID);
+        assertThat(refundProviderResult.providerPaymentRef()).isEqualTo(PAYMENT_INTENT_ID);
+        assertThat(refundProviderResult.amount()).isEqualByComparingTo("246.00");
+        assertThat(refundProviderResult.currency()).isEqualTo(Currency.MXN);
+        assertThat(refundProviderResult.failureReason()).isEqualTo("declined");
+    }
+
+    private void assertMetadataLookupOnly() {
+        assertThat(stripeStub.receivedRequests()).singleElement().satisfies(stripeRequest -> {
+            assertThat(stripeRequest.method()).isEqualTo("GET");
+            assertThat(stripeRequest.path()).isEqualTo("/v1/refunds");
+            assertThat(stripeRequest.queryParameters()).containsEntry("payment_intent", PAYMENT_INTENT_ID)
+                    .containsEntry("limit", "100");
+            assertThat(stripeRequest.idempotencyKey()).isNull();
+        });
+    }
+
+    private String refundListPayload(ObjectNode refundPayload, boolean hasMore) {
+        var refundListPayload = objectMapper.createObjectNode();
+        refundListPayload.put("object", "list");
+        refundListPayload.put("url", "/v1/refunds");
+        refundListPayload.put("has_more", hasMore);
+        refundListPayload.putArray("data").add(refundPayload);
+        return refundListPayload.toString();
+    }
+
+    private String emptyRefundListPayload() {
+        var refundListPayload = objectMapper.createObjectNode();
+        refundListPayload.put("object", "list");
+        refundListPayload.put("url", "/v1/refunds");
+        refundListPayload.put("has_more", false);
+        refundListPayload.putArray("data");
+        return refundListPayload.toString();
     }
 
     private void assertOnlyGetWasSent() {
