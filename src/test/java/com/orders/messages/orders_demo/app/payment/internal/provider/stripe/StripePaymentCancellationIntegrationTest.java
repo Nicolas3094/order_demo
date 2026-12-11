@@ -1,4 +1,4 @@
-package com.orders.messages.orders_demo.app.payment.internal.cancellation;
+package com.orders.messages.orders_demo.app.payment.internal.provider.stripe;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -40,6 +40,10 @@ import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentPr
 import com.orders.messages.orders_demo.app.payment.internal.transition.PaymentAttemptTransitionService;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
+import com.orders.messages.orders_demo.app.payment.internal.cancellation.PaymentCancellationService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import com.stripe.exception.ApiException;
 import com.stripe.exception.InvalidRequestException;
 
@@ -49,10 +53,11 @@ import jakarta.persistence.EntityManager;
 @Import(StripeHttpTestConfiguration.class)
 @TestPropertySource(properties = {
         "payments.reconciliation.initial-delay=3600000",
-        "payments.expiration.initial-delay=3600000"
+        "payments.expiration.initial-delay=3600000",
+        "payments.refund-reconciliation.initial-delay=3600000"
 })
 @SpringBootTest
-class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
+class StripePaymentCancellationIntegrationTest extends PostgresContainer {
     @Autowired
     private EntityManager entityManager;
 
@@ -324,6 +329,61 @@ class PaymentCancellationServiceIntegrationTest extends PostgresContainer {
         assertThat(cancellationFailure).isInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Closed payments cannot be cancelled.");
         assertThat(readCheckoutState()).isEqualTo(paidCheckoutState);
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "open", "expired" })
+    void shouldRejectAnotherSessionFromLookupWithoutChangingPaymentOrderOrStock(String sessionStatus) throws Exception {
+        var providerResponse = new ObjectMapper().createObjectNode();
+        providerResponse.put("id", "cs_another_session");
+        providerResponse.put("object", "checkout.session");
+        providerResponse.put("status", sessionStatus);
+        providerResponse.put("payment_status", "unpaid");
+        stripeStub.respondTo("GET", SESSION_PATH, 200, providerResponse.toString());
+        var initialCheckoutState = readCheckoutState();
+
+        Throwable cancellationFailure = catchThrowable(() -> paymentCancellationService.cancelPayment(orderId, paymentId));
+
+        assertThat(cancellationFailure).isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Provider checkout ID does not match the requested session.");
+        assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
+        assertStripeRequest("GET", SESSION_PATH);
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = { "cs_another_session" })
+    void shouldRejectMissingOrDifferentExpirationReferenceWithoutChangingLocalState(String returnedCheckoutId) throws Exception {
+        configureCheckoutLookup("open", "unpaid");
+        var providerResponse = new ObjectMapper().createObjectNode();
+        providerResponse.put("id", returnedCheckoutId);
+        providerResponse.put("object", "checkout.session");
+        providerResponse.put("status", "expired");
+        providerResponse.put("payment_status", "unpaid");
+        stripeStub.respondTo("POST", SESSION_PATH + "/expire", 200, providerResponse.toString());
+        var initialCheckoutState = readCheckoutState();
+
+        Throwable cancellationFailure = catchThrowable(() -> paymentCancellationService.cancelPayment(orderId, paymentId));
+
+        assertThat(cancellationFailure).isInstanceOf(InvalidPaymentStateException.class)
+                .hasMessage("Provider checkout ID does not match the requested session.");
+        assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
+        assertStripeRequest("GET", SESSION_PATH);
+        assertStripeRequest("POST", SESSION_PATH + "/expire");
+        assertThat(stripeStub.receivedRequests()).isEmpty();
+    }
+
+    @Test
+    void shouldRejectMissingPaymentBeforeContactingStripeOrChangingReservation() {
+        UUID missingPaymentId = UUID.randomUUID();
+        var initialCheckoutState = readCheckoutState();
+
+        Throwable cancellationFailure = catchThrowable(() -> paymentCancellationService.cancelPayment(orderId, missingPaymentId));
+
+        assertThat(cancellationFailure).isInstanceOf(PaymentNotFoundException.class);
+        assertThat(readCheckoutState()).isEqualTo(initialCheckoutState);
         assertThat(stripeStub.receivedRequests()).isEmpty();
     }
 
