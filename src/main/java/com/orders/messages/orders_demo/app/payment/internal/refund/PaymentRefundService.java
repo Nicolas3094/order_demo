@@ -1,7 +1,6 @@
 package com.orders.messages.orders_demo.app.payment.internal.refund;
 
 import java.util.UUID;
-import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,7 +10,6 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
-import com.orders.messages.orders_demo.app.payment.api.PaymentProvider;
 import com.orders.messages.orders_demo.app.payment.api.PaymentRefundResponse;
 import com.orders.messages.orders_demo.app.payment.api.RefundStatus;
 import com.orders.messages.orders_demo.app.payment.internal.PaymentAttemptEntity;
@@ -21,47 +19,55 @@ import com.orders.messages.orders_demo.app.payment.internal.exceptions.InvalidPa
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentNotFoundException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentProviderException;
 import com.orders.messages.orders_demo.app.payment.internal.exceptions.PaymentRefundNotFoundException;
-import com.orders.messages.orders_demo.app.payment.internal.provider.stripe.StripeRefundService;
-import com.stripe.exception.StripeException;
+import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderGateway;
+import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderGatewayResolver;
+import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderRequest;
 
 /**
  * Coordinates full refunds using short database transactions.
- * Local preparation commits before Stripe is called. Provider results are saved
- * in a separate transaction, and retries reuse the same local refund ID.
+ * Prepares the local refund before calling the selected provider outside a database
+ * transaction. The transition service validates and saves the provider result in a
+ * separate transaction. Retries reuse the same local refund ID.
  */
 @Service
 public class PaymentRefundService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PaymentRefundService.class);
 
-    private final StripeRefundService stripeRefundService;
     private final PaymentAttemptRepository paymentAttemptRepository;
     private final PaymentRefundRepository paymentRefundRepository;
     private final TransactionTemplate transactionTemplate;
+    private final RefundProviderGatewayResolver refundProviderGatewayResolver;
+    private final PaymentRefundTransitionService paymentRefundTransitionService;
 
-    /** Creates the coordinator with its provider, repositories and transaction template. */
-    public PaymentRefundService(StripeRefundService stripeRefundService,
+    /** Creates the coordinator with repositories, transaction support, gateway resolver and transition service. */
+    public PaymentRefundService(
             PaymentAttemptRepository paymentAttemptRepository,
             PaymentRefundRepository paymentRefundRepository,
-            TransactionTemplate transactionTemplate) {
-        this.stripeRefundService = stripeRefundService;
+            TransactionTemplate transactionTemplate,
+            RefundProviderGatewayResolver refundProviderGatewayResolver,
+            PaymentRefundTransitionService paymentRefundTransitionService) {
         this.paymentAttemptRepository = paymentAttemptRepository;
         this.paymentRefundRepository = paymentRefundRepository;
         this.transactionTemplate = transactionTemplate;
+        this.refundProviderGatewayResolver = refundProviderGatewayResolver;
+        this.paymentRefundTransitionService = paymentRefundTransitionService;
     }
 
     /**
-     * Creates or reuses a refund for a succeeded Stripe payment.
-     * Only refunds in {@code CREATED} are submitted to Stripe. Other states return
-     * their stored result without another provider request.
+     * Creates or reuses a refund for a succeeded payment.
+     * Only refunds in {@code CREATED} need a provider gateway. Other states return
+     * their stored details without resolving or calling a gateway.
+     * Provider calls run after local preparation commits. The transition service
+     * saves the result, or returns the current success when the result is delayed.
      *
      * @param orderId   order associated with the payment
      * @param paymentId original payment to refund
      * @return the stored refund details after preparation or provider confirmation
      * @throws PaymentNotFoundException     if the payment is missing or belongs to another order
      * @throws InvalidPaymentStateException if the payment cannot be refunded
-     * @throws PaymentProviderException     if the Stripe request fails; the local refund
-     *                                      remains available for a retry, since the remote result may be unknown
+     * @throws PaymentProviderException     if the provider request fails; the local refund
+     *                                      remains stored because the remote outcome may be unknown
      * @throws IllegalStateException        if called within an active database transaction
      */
     public PaymentRefundResponse initializeRefund(UUID orderId, UUID paymentId) {
@@ -71,125 +77,62 @@ public class PaymentRefundService {
         }
 
         LOGGER.info("Initializing refund for order {} and payment {}.", orderId, paymentId);
-        var validatedRefund = recoverOrCreateRefundPayment(orderId, paymentId);
-        LOGGER.info("Refund {} is ready for payment {} with status {}.",
-                validatedRefund.getId(), paymentId, validatedRefund.getStatus());
+        var persistedPaymentRefund = recoverOrCreateRefundPayment(orderId, paymentId);
+        LOGGER.debug("Local refund {} is available for payment {}; provider={}, status={}.",
+                persistedPaymentRefund.getId(), paymentId,
+                persistedPaymentRefund.getProvider(), persistedPaymentRefund.getStatus());
 
-        return switch (validatedRefund.getStatus()) {
-            case CREATED -> handleWithStripe(validatedRefund);
+        return switch (persistedPaymentRefund.getStatus()) {
+            case CREATED -> handleCreatedRefund(persistedPaymentRefund);
             default -> {
                 LOGGER.info("Returning stored refund {} with status {} without another provider request.",
-                        validatedRefund.getId(), validatedRefund.getStatus());
-                yield PaymentRefundMapper.toResponse(validatedRefund);
+                        persistedPaymentRefund.getId(), persistedPaymentRefund.getStatus());
+                yield PaymentRefundMapper.toResponse(persistedPaymentRefund);
             }
         };
     }
 
     /**
-     * Calls Stripe outside a database transaction using the local refund ID as the
-     * idempotency key, then saves the returned reference and status.
-     * An unsupported provider status is rejected without marking the refund as failed.
+     * Selects the provider gateway and requests a full refund outside a database transaction.
+     * Passes the normalized result to the transition service, which owns validation,
+     * state changes and the transaction used to save them.
+     *
+     * @param persistedPaymentRefund committed local refund in CREATED state
+     * @return the current refund details after processing the provider result
      */
-    private PaymentRefundResponse handleWithStripe(PaymentRefundEntity validatedRefund) {
+    private PaymentRefundResponse handleCreatedRefund(PaymentRefundEntity persistedPaymentRefund) {
 
-        if (PaymentProvider.STRIPE != validatedRefund.getProvider()) {
-            throw new InvalidPaymentStateException("Refund is not handled by Stripe.");
-        }
+        RefundProviderGateway gateway = refundProviderGatewayResolver.resolve(persistedPaymentRefund.getProvider());
 
-        try {
-            LOGGER.info("Requesting Stripe refund for local refund {}.", validatedRefund.getId());
-            var response = stripeRefundService.createRefund(
-                    validatedRefund.getId(),
-                    validatedRefund.getProviderPaymentRef());
+        LOGGER.info("Requesting refund {} from provider {}.",
+                persistedPaymentRefund.getId(), persistedPaymentRefund.getProvider());
+        var providerResult = gateway
+                .createRefund(
+                        new RefundProviderRequest(
+                                persistedPaymentRefund.getId(),
+                                persistedPaymentRefund.getProviderPaymentRef(),
+                                persistedPaymentRefund.getReason()));
 
-            var refundStatus = RefundStatus.getFromName(response.getStatus());
-            LOGGER.info("Stripe returned status {} for refund {}.", refundStatus, validatedRefund.getId());
+        LOGGER.debug("Received provider result for refund {}; delegating validation and state update.",
+                persistedPaymentRefund.getId());
+        var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(
+                providerResult, persistedPaymentRefund.getId());
+        LOGGER.info("Refund {} now has local status {} after processing the provider result.",
+                paymentRefundResponse.id(), paymentRefundResponse.status());
+        return paymentRefundResponse;
 
-            if (!StringUtils.hasText(response.getId())) {
-                throw new InvalidPaymentStateException("Provider refund ID is empty.");
-            }
-
-            return switch (refundStatus) {
-                case PENDING -> changeRefundStatus(
-                        validatedRefund.getId(),
-                        response.getId(),
-                        refundStatus,
-                        (payment) -> payment.markAsPending(response.getId()));
-
-                case SUCCEEDED -> changeRefundStatus(
-                        validatedRefund.getId(),
-                        response.getId(),
-                        refundStatus,
-                        (payment) -> payment.markAsSucceeded(response.getId()));
-
-                case FAILED -> changeRefundStatus(
-                        validatedRefund.getId(),
-                        response.getId(),
-                        refundStatus,
-                        (payment) -> payment.markAsFailed(response.getId(), response.getFailureReason()));
-
-                case REQUIRES_ACTION -> changeRefundStatus(
-                        validatedRefund.getId(),
-                        response.getId(),
-                        refundStatus,
-                        (payment) -> payment.markAsRequiresAction(response.getId()));
-
-                case CANCELLED -> changeRefundStatus(
-                        validatedRefund.getId(),
-                        response.getId(),
-                        refundStatus,
-                        (payment) -> payment.markAsCancelled(response.getId()));
-
-                default -> throw new IllegalStateException("Unknown Stripe refund status.");
-            };
-
-        } catch (StripeException e) {
-            LOGGER.warn("Stripe refund request failed for refund {}; the provider outcome may be unknown. "
-                    + "HTTP status={}, code={}, requestId={}.",
-                    validatedRefund.getId(), e.getStatusCode(), e.getCode(), e.getRequestId());
-            throw new PaymentProviderException("Refunding error with Stripe.", e);
-        }
-    }
-
-    /**
-     * Locks the current refund, applies the provider result and maps the response
-     * within one transaction. The lock is released when the transaction ends.
-     */
-    private PaymentRefundResponse changeRefundStatus(
-            UUID refundId,
-            String stripeRefundId,
-            RefundStatus stripeStatus,
-            Consumer<PaymentRefundEntity> consumer) {
-        return transactionTemplate.execute(
-                status -> {
-                    var persistedRefund = paymentRefundRepository.findByIdForUpdate(refundId)
-                            .orElseThrow(PaymentRefundNotFoundException::new);
-
-                    if (RefundStatus.SUCCEEDED == persistedRefund.getStatus()
-                            && (RefundStatus.PENDING == stripeStatus
-                                    || RefundStatus.REQUIRES_ACTION == stripeStatus)) {
-
-                        if (!stripeRefundId.equals(persistedRefund.getProviderRefundId())) {
-                            throw new InvalidPaymentStateException("Invalid provider refund ID.");
-                        }
-
-                        LOGGER.debug("Ignoring delayed status {} for succeeded refund {}.", stripeStatus, refundId);
-                        return PaymentRefundMapper.toResponse(persistedRefund);
-                    }
-
-                    LOGGER.debug("Applying provider status {} to refund {} with current status {}.",
-                            stripeStatus, refundId, persistedRefund.getStatus());
-                    consumer.accept(persistedRefund);
-
-                    return PaymentRefundMapper.toResponse(paymentRefundRepository.save(persistedRefund));
-                });
     }
 
     /**
      * Locks and validates the original payment before finding or creating its refund.
      * Requests for the same payment wait for this transaction to finish, so they reuse
      * the same refund. The payment's key identifies the local refund; the refund ID
-     * identifies the request sent to Stripe.
+     * identifies the idempotent request sent to the provider.
+     * This transaction does not call the provider.
+     *
+     * @param orderId order associated with the original payment
+     * @param paymentId succeeded payment to refund
+     * @return the existing refund or a newly stored refund in CREATED state
      */
     private PaymentRefundEntity recoverOrCreateRefundPayment(UUID orderId, UUID paymentId) {
         return transactionTemplate.execute(event -> {
@@ -199,10 +142,6 @@ public class PaymentRefundService {
 
             if (PaymentStatus.SUCCEEDED != paymentAttempt.getStatus()) {
                 throw new InvalidPaymentStateException("Only succeeded payments can be refunded.");
-            }
-
-            if (PaymentProvider.STRIPE != paymentAttempt.getProvider()) {
-                throw new InvalidPaymentStateException("Refund is currently supported only for STRIPE.");
             }
 
             if (!orderId.equals(paymentAttempt.getOrderId())) {
@@ -236,6 +175,21 @@ public class PaymentRefundService {
         });
     }
 
+    /**
+     * Locks an existing refund and checks whether its missing provider reference can be recovered.
+     * Checks its payment and order, rejects terminal states and known provider references,
+     * and requires a succeeded payment with an idempotency key.
+     * Does not create a refund, call a provider or change the stored state.
+     * The caller checks the recovery window after this transaction finishes.
+     *
+     * @param orderId expected order for the original payment
+     * @param paymentId expected original payment
+     * @param refundId local refund to read and validate
+     * @return the validated refund with no provider refund reference
+     * @throws PaymentRefundNotFoundException if the refund does not exist
+     * @throws PaymentNotFoundException if the payment or order does not match
+     * @throws InvalidPaymentStateException if the refund or payment cannot be recovered
+     */
     @Transactional
     public PaymentRefundEntity recoverRefundPayment(UUID orderId, UUID paymentId, UUID refundId) {
 
