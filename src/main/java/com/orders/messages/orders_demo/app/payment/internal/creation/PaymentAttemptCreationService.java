@@ -4,6 +4,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.hibernate.exception.ConstraintViolationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -30,6 +32,8 @@ import jakarta.persistence.OptimisticLockException;
 
 @Service
 public class PaymentAttemptCreationService {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(PaymentAttemptCreationService.class);
 
     private final PaymentAttemptRepository paymentAttemptRepository;
     private final OrderInternalApi orderInternalApi;
@@ -111,13 +115,16 @@ public class PaymentAttemptCreationService {
      */
     private PaymentAttemptResponse createOrReusePaymentAttempt(
             UUID orderId, CreatePaymentAttemptRequest paymentRequest) {
+        LOGGER.info("Checks for payment creation.");
 
         Optional<PaymentAttemptEntity> paymentOpt = paymentAttemptRepository.findByIdempotencyKey(
                 paymentRequest.idempotencyKey());
 
         if (paymentOpt.isPresent()) {
+            LOGGER.info("Payment exists: {}", paymentOpt.get().getId());
             return getExistingPaymentResponseForOrder(orderId, paymentOpt.get());
         }
+        LOGGER.info("Payment does not exists.");
 
         OrderData orderData = orderInternalApi.getOrderDataForPayment(orderId);
 
@@ -185,7 +192,8 @@ public class PaymentAttemptCreationService {
      */
     private PaymentAttemptResponse getExistingPaymentResponseForOrder(UUID orderId, PaymentAttemptEntity payment) {
         if (!payment.getOrderId().equals(orderId)) {
-            throw new InvalidPaymentStateException("Requested order ID is not equal to payment's order.");
+            throw new InvalidPaymentStateException(
+                    "Requested order ID " + orderId + " is not equal to payment's order " + payment.getOrderId() + ".");
         }
         return PaymentAttemptMapper.toResponse(payment);
     }
