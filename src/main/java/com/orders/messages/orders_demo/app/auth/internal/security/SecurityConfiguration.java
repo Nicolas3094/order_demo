@@ -82,7 +82,9 @@ public class SecurityConfiguration {
 
         http.exceptionHandling(exceptions -> exceptions
                 .authenticationEntryPoint(
-                        (request, response, exception) -> response.setStatus(HttpServletResponse.SC_UNAUTHORIZED)));
+                        (request, response, exception) -> response.setStatus(HttpServletResponse.SC_UNAUTHORIZED))
+                .accessDeniedHandler(
+                        (request, response, exception) -> response.setStatus(HttpServletResponse.SC_FORBIDDEN)));
 
         return http.build();
     }
