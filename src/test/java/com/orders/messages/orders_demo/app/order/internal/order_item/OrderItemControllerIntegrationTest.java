@@ -13,6 +13,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -22,6 +23,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.orders.messages.orders_demo.app.PostgresContainer;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerEntity;
 import com.orders.messages.orders_demo.app.customer.internal.CustomerRepository;
@@ -352,6 +354,65 @@ class OrderItemControllerIntegrationTest extends PostgresContainer {
             assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
             assertThat(persistedOrder.getVersion()).isEqualTo(orderBeforeRequest.getVersion());
             assertThat(persistedOrder.getUpdatedAt()).isEqualTo(orderBeforeRequest.getUpdatedAt());
+            assertThat(productRepository.findBySku(PRODUCT_SKU).orElseThrow().getQuantity()).isEqualTo(INITIAL_STOCK);
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{}", "{\"quantity\":null}" })
+    void shouldRejectCreatingItemWithMissingOrNullQuantityWith400WithoutChangingOrderOrStock(String quantityFields)
+            throws Exception {
+        UUID orderId = persistOrderWithOneItem(2L);
+        UUID existingItemId = getFirstOrderItem(orderId);
+        var orderBeforeRequest = transactionTemplate.execute(transactionStatus ->
+                orderRepository.findById(orderId).orElseThrow());
+        ObjectNode createOrderItemRequest = (ObjectNode) objectMapper.readTree(quantityFields);
+        createOrderItemRequest.put("sku", PRODUCT_SKU);
+
+        var createItemResult = mockMvc.perform(post("/api/v1/orders/{orderId}/items", orderId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(createOrderItemRequest)));
+
+        createItemResult.andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(400));
+        assertOrderItemAndStockUnchanged(orderId, existingItemId, orderBeforeRequest);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{}", "{\"quantity\":null}" })
+    void shouldRejectChangingItemWithMissingOrNullQuantityWith400WithoutChangingOrderOrStock(String changeQuantityJson)
+            throws Exception {
+        UUID orderId = persistOrderWithOneItem(2L);
+        UUID existingItemId = getFirstOrderItem(orderId);
+        var orderBeforeRequest = transactionTemplate.execute(transactionStatus ->
+                orderRepository.findById(orderId).orElseThrow());
+
+        var changeQuantityResult = mockMvc.perform(patch("/api/v1/orders/{orderId}/items/{itemId}/quantity",
+                orderId, existingItemId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(changeQuantityJson));
+
+        changeQuantityResult.andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(400));
+        assertOrderItemAndStockUnchanged(orderId, existingItemId, orderBeforeRequest);
+    }
+
+    private void assertOrderItemAndStockUnchanged(UUID orderId, UUID existingItemId, OrderEntity previousOrder) {
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            entityManager.clear();
+            var persistedOrder = orderRepository.findById(orderId).orElseThrow();
+            assertThat(persistedOrder.getItems()).hasSize(1);
+            var persistedOrderItem = persistedOrder.getItems().getFirst();
+            assertThat(persistedOrderItem.getId()).isEqualTo(existingItemId);
+            assertThat(persistedOrderItem.getQuantity()).isEqualTo(2L);
+            assertThat(persistedOrderItem.getUnitPrice()).isEqualByComparingTo(DEFAULT_UNIT_PRICE);
+            assertThat(persistedOrderItem.getLineTotal()).isEqualByComparingTo("246.00");
+            assertThat(persistedOrder.getAmountTotal()).isEqualByComparingTo(previousOrder.getAmountTotal());
+            assertThat(persistedOrder.getStatus()).isEqualTo(previousOrder.getStatus());
+            assertThat(persistedOrder.getVersion()).isEqualTo(previousOrder.getVersion());
+            assertThat(persistedOrder.getUpdatedAt()).isEqualTo(previousOrder.getUpdatedAt());
             assertThat(productRepository.findBySku(PRODUCT_SKU).orElseThrow().getQuantity()).isEqualTo(INITIAL_STOCK);
         });
     }

@@ -23,16 +23,21 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.orders.messages.orders_demo.app.PostgresContainer;
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.product.api.*;
 import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
+
+import jakarta.persistence.EntityManager;
 
 @AutoConfigureMockMvc
 @Import(AdminHttpTestConfiguration.class)
 @SpringBootTest
 class ProductControllerIntegrationTest extends PostgresContainer {
 
+    @Autowired
+    private EntityManager entityManager;
     @Autowired
     private MockMvc mockMvc;
     @Autowired
@@ -42,16 +47,20 @@ class ProductControllerIntegrationTest extends PostgresContainer {
     @Autowired
     private TransactionTemplate transactionTemplate;
 
+    private final List<String> requestedProductSkus = new ArrayList<>();
     private final List<UUID> productIds = new ArrayList<>();
     private static final String BASE_PATH = "/api/v1/products";
 
     @AfterEach
     void cleanUp() {
         transactionTemplate.executeWithoutResult(status -> {
+            requestedProductSkus.forEach(sku -> productRepository.findBySku(sku).ifPresent(productRepository::delete));
+            productRepository.flush();
             productIds.forEach(productRepository::deleteById);
             productRepository.flush();
         });
         productIds.clear();
+        requestedProductSkus.clear();
     }
 
     @Test
@@ -312,6 +321,161 @@ class ProductControllerIntegrationTest extends PostgresContainer {
 
         assertThat(productRepository.count()).isEqualTo(initialCount);
         assertThat(readProduct(id).getSku()).isEqualTo(sku);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{}", "{\"price\":null}" })
+    void shouldRejectCreatingProductWithMissingOrNullPriceWith400WithoutPersistingProduct(String priceFields)
+            throws Exception {
+        UUID existingProductId = persistProduct(true);
+        var productBeforeRequest = readProduct(existingProductId);
+        String newProductSku = UUID.randomUUID().toString();
+        requestedProductSkus.add(newProductSku);
+        ObjectNode createProductRequest = objectMapper.valueToTree(request(newProductSku));
+        createProductRequest.remove("price");
+        createProductRequest.setAll((ObjectNode) objectMapper.readTree(priceFields));
+
+        var createProductResult = mockMvc.perform(post(BASE_PATH)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(createProductRequest)));
+
+        createProductResult.andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(400));
+        assertThat(productRepository.findBySku(newProductSku)).isEmpty();
+        assertProductUnchanged(existingProductId, productBeforeRequest);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{}", "{\"quantity\":null}" })
+    void shouldRejectCreatingProductWithMissingOrNullQuantityWith400WithoutPersistingProduct(String quantityFields)
+            throws Exception {
+        UUID existingProductId = persistProduct(true);
+        var productBeforeRequest = readProduct(existingProductId);
+        String newProductSku = UUID.randomUUID().toString();
+        requestedProductSkus.add(newProductSku);
+        ObjectNode createProductRequest = objectMapper.valueToTree(request(newProductSku));
+        createProductRequest.remove("quantity");
+        createProductRequest.setAll((ObjectNode) objectMapper.readTree(quantityFields));
+
+        var createProductResult = mockMvc.perform(post(BASE_PATH)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(createProductRequest)));
+
+        createProductResult.andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(400));
+        assertThat(productRepository.findBySku(newProductSku)).isEmpty();
+        assertProductUnchanged(existingProductId, productBeforeRequest);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{}", "{\"price\":null}" })
+    void shouldRejectChangingPriceWithMissingOrNullPriceWith400WithoutChangingProduct(String changePriceJson)
+            throws Exception {
+        UUID productId = persistProduct(true);
+        var productBeforeRequest = readProduct(productId);
+
+        var changePriceResult = mockMvc.perform(patch(BASE_PATH + "/{id}/price", productId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(changePriceJson));
+
+        changePriceResult.andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(400));
+        assertProductUnchanged(productId, productBeforeRequest);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{}", "{\"quantity\":null}" })
+    void shouldRejectIncreasingStockWithMissingOrNullQuantityWith400WithoutChangingProduct(String increaseStockJson)
+            throws Exception {
+        UUID productId = persistProduct(true);
+        var productBeforeRequest = readProduct(productId);
+
+        var increaseStockResult = mockMvc.perform(patch(BASE_PATH + "/{id}/increase-stock", productId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(increaseStockJson));
+
+        increaseStockResult.andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(400));
+        assertProductUnchanged(productId, productBeforeRequest);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{}", "{\"quantity\":null}" })
+    void shouldRejectDecreasingStockWithMissingOrNullQuantityWith400WithoutChangingProduct(String decreaseStockJson)
+            throws Exception {
+        UUID productId = persistProduct(true);
+        var productBeforeRequest = readProduct(productId);
+
+        var decreaseStockResult = mockMvc.perform(patch(BASE_PATH + "/{id}/decrease-stock", productId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(decreaseStockJson));
+
+        decreaseStockResult.andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(400));
+        assertProductUnchanged(productId, productBeforeRequest);
+    }
+
+    @Test
+    void shouldRejectProductBuiltWithoutQuantityWith400WithoutPersistingProduct() throws Exception {
+        String newProductSku = UUID.randomUUID().toString();
+        requestedProductSkus.add(newProductSku);
+        var createProductRequest = CreateProductRequest.builder()
+                .sku(newProductSku)
+                .name("Test Product")
+                .description("Test description")
+                .price(new BigDecimal("123.50"))
+                .currency(Currency.MXN)
+                .active(true)
+                .build();
+
+        var createProductResult = mockMvc.perform(post(BASE_PATH)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(createProductRequest)));
+
+        createProductResult.andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").value("Product quantity must not be null."));
+        assertThat(productRepository.findBySku(newProductSku)).isEmpty();
+    }
+
+    @Test
+    void shouldAllowCreatingProductWithExplicitZeroQuantity() throws Exception {
+        String newProductSku = UUID.randomUUID().toString();
+        requestedProductSkus.add(newProductSku);
+        ObjectNode createProductRequest = objectMapper.valueToTree(request(newProductSku));
+        createProductRequest.put("quantity", 0L);
+
+        var createProductResult = mockMvc.perform(post(BASE_PATH)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(createProductRequest)));
+
+        createProductResult.andExpect(status().isCreated())
+                .andExpect(jsonPath("$.quantity").value(0));
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            entityManager.clear();
+            var persistedProduct = productRepository.findBySku(newProductSku).orElseThrow();
+            assertThat(persistedProduct.getQuantity()).isZero();
+            assertThat(persistedProduct.getPrice()).isEqualByComparingTo("123.50");
+        });
+    }
+
+    private void assertProductUnchanged(UUID productId, ProductEntity previousProduct) {
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            entityManager.clear();
+            var persistedProduct = productRepository.findById(productId).orElseThrow();
+            assertThat(persistedProduct.getSku()).isEqualTo(previousProduct.getSku());
+            assertThat(persistedProduct.getName()).isEqualTo(previousProduct.getName());
+            assertThat(persistedProduct.getDescription()).isEqualTo(previousProduct.getDescription());
+            assertThat(persistedProduct.getPrice()).isEqualByComparingTo(previousProduct.getPrice());
+            assertThat(persistedProduct.getCurrency()).isEqualTo(previousProduct.getCurrency());
+            assertThat(persistedProduct.getQuantity()).isEqualTo(previousProduct.getQuantity());
+            assertThat(persistedProduct.getActive()).isEqualTo(previousProduct.getActive());
+        });
     }
 
     private CreateProductRequest request(String sku) {

@@ -2,6 +2,7 @@ package com.orders.messages.orders_demo.app.product.api;
 
 import java.math.BigDecimal;
 
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
 /**
@@ -10,6 +11,6 @@ import jakarta.validation.constraints.Positive;
  * @param price the new price of the product.
  */
 public record ChangePriceRequest(
-        @Positive(message = "Price must be a positive value.") BigDecimal price) {
+        @NotNull(message = "Product price must not be null.") @Positive(message = "Price must be a positive value.") BigDecimal price) {
 
 }

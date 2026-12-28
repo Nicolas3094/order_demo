@@ -1,5 +1,6 @@
 package com.orders.messages.orders_demo.app.product.api;
 
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 
 /**
@@ -8,6 +9,6 @@ import jakarta.validation.constraints.Positive;
  * @param quantity the quantity to decrease the stock by.
  */
 public record DecreaseStockRequest(
-        @Positive(message = "Stock change must be a positive value.") Long quantity) {
+        @NotNull(message = "Stock must not be null.") @Positive(message = "Stock change must be a positive value.") Long quantity) {
 
 }

@@ -13,10 +13,10 @@ public record CreateProductRequest(
         @NotBlank(message = "SKU must not be blank.") String sku,
         @NotBlank(message = "Name must not be blank.") String name,
         @NotBlank(message = "Description must not be blank.") String description,
-        @Positive(message = "Price must be positive.") BigDecimal price,
+        @NotNull(message = "Product price must not be null.") @Positive(message = "Price must be positive.") BigDecimal price,
         @NotNull(message = "Currency is required.") Currency currency,
         boolean active,
-        @PositiveOrZero(message = "Quantity must be zero or positive.") long quantity) {
+        @NotNull(message = "Product quantity must not be null.") @PositiveOrZero(message = "Quantity must be zero or positive.") Long quantity) {
 
     public static Builder builder() {
         return new Builder();
@@ -28,7 +28,7 @@ public record CreateProductRequest(
         private String description;
         private BigDecimal price;
         private boolean active;
-        private long quantity;
+        private Long quantity;
         private Currency currency;
 
         public CreateProductRequest build() {
@@ -65,7 +65,7 @@ public record CreateProductRequest(
             return this;
         }
 
-        public Builder quantity(long quantity) {
+        public Builder quantity(Long quantity) {
             this.quantity = quantity;
             return this;
         }
