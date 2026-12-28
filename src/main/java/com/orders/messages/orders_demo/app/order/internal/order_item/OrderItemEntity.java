@@ -94,9 +94,14 @@ public class OrderItemEntity {
     }
 
     public void changeQuantity(Long quantity) {
+        Objects.requireNonNull(quantity, "Quantity cannot be null.");
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("Quantity must be positive.");
+        }
+
         validateOrderCanModifyItems();
 
-        this.quantity = Objects.requireNonNull(quantity);
+        this.quantity = quantity;
 
         updateLineTotal();
     }
@@ -154,7 +159,13 @@ public class OrderItemEntity {
         }
 
         public Builder quantity(Long quantity) {
-            this.quantity = Objects.requireNonNull(quantity, "Quantity cannot be null.");
+            Objects.requireNonNull(quantity, "Quantity cannot be null.");
+            if (quantity <= 0) {
+                throw new IllegalArgumentException("Quantity must be positive.");
+            }
+
+            this.quantity = quantity;
+
             return this;
         }
 

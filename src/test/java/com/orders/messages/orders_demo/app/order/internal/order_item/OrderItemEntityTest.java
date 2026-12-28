@@ -3,12 +3,15 @@ package com.orders.messages.orders_demo.app.order.internal.order_item;
 import java.math.BigDecimal;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.EnumSource.Mode;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
@@ -41,6 +44,51 @@ public class OrderItemEntityTest {
 
         assertEquals(expectedResult, orderItem.getLineTotal());
         assertEquals(100L, orderItem.getQuantity());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = { 0L, -1L, Long.MIN_VALUE })
+    void changeQuantity_WhenQuantityIsZeroOrNegative_ShouldRejectWithoutChangingItemOrTotals(long invalidQuantity) {
+        var order = createOrderWithStatus(OrderStatus.PENDING_PAYMENT);
+        var orderItem = createOrderItemWithOrderStatus();
+        order.addItem(orderItem);
+        Long originalQuantity = orderItem.getQuantity();
+        BigDecimal originalUnitPrice = orderItem.getUnitPrice();
+        BigDecimal originalLineTotal = orderItem.getLineTotal();
+        BigDecimal originalOrderTotal = order.getAmountTotal();
+
+        Throwable quantityFailure = catchThrowable(() -> orderItem.changeQuantity(invalidQuantity));
+
+        assertThat(quantityFailure).isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Quantity must be positive.");
+        assertThat(orderItem.getQuantity()).isEqualTo(originalQuantity);
+        assertThat(orderItem.getUnitPrice()).isEqualByComparingTo(originalUnitPrice);
+        assertThat(orderItem.getLineTotal()).isEqualByComparingTo(originalLineTotal);
+        assertThat(orderItem.getOrder()).isSameAs(order);
+        assertThat(order.getItems()).containsExactly(orderItem);
+        assertThat(order.getAmountTotal()).isEqualByComparingTo(originalOrderTotal);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+    }
+
+    @Test
+    void changeQuantity_WhenQuantityIsNull_ShouldRejectWithoutChangingItemOrTotals() {
+        var order = createOrderWithStatus(OrderStatus.PENDING_PAYMENT);
+        var orderItem = createOrderItemWithOrderStatus();
+        order.addItem(orderItem);
+        Long originalQuantity = orderItem.getQuantity();
+        BigDecimal originalLineTotal = orderItem.getLineTotal();
+        BigDecimal originalOrderTotal = order.getAmountTotal();
+
+        Throwable quantityFailure = catchThrowable(() -> orderItem.changeQuantity(null));
+
+        assertThat(quantityFailure).isInstanceOf(NullPointerException.class)
+                .hasMessage("Quantity cannot be null.");
+        assertThat(orderItem.getQuantity()).isEqualTo(originalQuantity);
+        assertThat(orderItem.getLineTotal()).isEqualByComparingTo(originalLineTotal);
+        assertThat(orderItem.getOrder()).isSameAs(order);
+        assertThat(order.getItems()).containsExactly(orderItem);
+        assertThat(order.getAmountTotal()).isEqualByComparingTo(originalOrderTotal);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
     }
 
     @ParameterizedTest
@@ -96,6 +144,26 @@ public class OrderItemEntityTest {
                         .build());
 
         assertEquals("Price cannot be null.", result.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = { 0L, -1L, Long.MIN_VALUE })
+    void builder_WhenQuantityIsZeroOrNegative_ShouldRejectItemCreation(long invalidQuantity) {
+        var orderItemBuilder = OrderItemEntity.builder()
+                .sku("sku")
+                .description("description")
+                .unitPrice(new BigDecimal("123.00"))
+                .quantity(10L);
+
+        Throwable quantityFailure = catchThrowable(() -> orderItemBuilder
+                .quantity(invalidQuantity)
+                .build());
+
+        assertThat(quantityFailure).isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Quantity must be positive.");
+        var orderItem = orderItemBuilder.build();
+        assertThat(orderItem.getQuantity()).isEqualTo(10L);
+        assertThat(orderItem.getLineTotal()).isEqualByComparingTo("1230.00");
     }
 
     @Test
