@@ -49,6 +49,8 @@ import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProvi
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderRequest;
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderResult;
 
+import jakarta.persistence.EntityManager;
+
 @ExtendWith(MockitoExtension.class)
 class PaymentRefundServiceTest {
 
@@ -64,6 +66,8 @@ class PaymentRefundServiceTest {
     private PaymentAttemptRepository paymentAttemptRepository;
     @Mock
     private PaymentRefundRepository paymentRefundRepository;
+    @Mock
+    private EntityManager entityManager;
     @Mock
     private TransactionTemplate transactionTemplate;
     @Mock
@@ -101,11 +105,12 @@ class PaymentRefundServiceTest {
 
         assertThat(paymentRefundResponse).isSameAs(transitionResponse);
         assertThat(newRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
-        var refundOperations = inOrder(paymentAttemptRepository, paymentRefundRepository,
+        var refundOperations = inOrder(entityManager, paymentAttemptRepository, paymentRefundRepository,
                 refundProviderGatewayResolver, refundProviderGateway, paymentRefundTransitionService);
         refundOperations.verify(paymentAttemptRepository).findByIdForUpdate(paymentId);
         refundOperations.verify(paymentRefundRepository).findByIdempotencyKey(originalPayment.getIdempotencyKey());
         refundOperations.verify(paymentRefundRepository).save(any(PaymentRefundEntity.class));
+        refundOperations.verify(entityManager).detach(any(PaymentRefundEntity.class));
         refundOperations.verify(refundProviderGatewayResolver).resolve(PaymentProvider.STRIPE);
         refundOperations.verify(refundProviderGateway).createRefund(new RefundProviderRequest(refundId, PROVIDER_PAYMENT_ID, null));
         refundOperations.verify(paymentRefundTransitionService).transitionRefundState(providerResult, refundId);

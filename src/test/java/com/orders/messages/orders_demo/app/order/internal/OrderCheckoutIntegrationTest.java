@@ -291,7 +291,8 @@ class OrderCheckoutIntegrationTest extends PostgresContainer {
                 .andExpect(status().isConflict())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.status").value(409))
-                .andExpect(jsonPath("$.message").value("Requested order ID is not equal to payment's order."))
+                .andExpect(jsonPath("$.message").value(
+                        "Requested order ID " + secondOrderId + " is not equal to payment's order " + firstOrderId + "."))
                 .andExpect(jsonPath("$.path").value("/api/v1/orders/" + secondOrderId + "/payments"));
 
         transactionTemplate.executeWithoutResult(status -> {

@@ -44,18 +44,23 @@ public final class StripeHttpStub implements AutoCloseable {
 
     /** Configures a JSON response for an exact HTTP method and path. */
     public void respondTo(String method, String path, int status, String jsonBody) {
-        responses.put(new Route(method, path), new StubResponse(status, jsonBody, false));
+        responses.put(new Route(method, path), new StubResponse(status, jsonBody, false, () -> { }));
+    }
+
+    /** Runs an action after receiving the request, before sending the configured response. */
+    public void respondTo(String method, String path, int status, String jsonBody, Runnable beforeResponse) {
+        responses.put(new Route(method, path), new StubResponse(status, jsonBody, false, beforeResponse));
     }
 
     /** Configures a response for an exact method, path and set of query parameters. */
     public void respondTo(String method, String path, Map<String, String> queryParameters, int status, String jsonBody) {
         queryResponses.put(new QueryRoute(method, path, Map.copyOf(queryParameters)),
-                new StubResponse(status, jsonBody, false));
+                new StubResponse(status, jsonBody, false, () -> { }));
     }
 
     /** Drops matching connections until a response replaces this rule or the server is reset. */
     public void disconnectOn(String method, String path) {
-        responses.put(new Route(method, path), new StubResponse(0, "", true));
+        responses.put(new Route(method, path), new StubResponse(0, "", true, () -> { }));
     }
 
     public List<StripeRequest> receivedRequests() {
@@ -89,12 +94,13 @@ public final class StripeHttpStub implements AutoCloseable {
                     decodeForm(requestBody),
                     decodeForm(exchange.getRequestURI().getRawQuery())));
             var defaultResponse = responses.getOrDefault(new Route(method, path),
-                    new StubResponse(501, "{\"error\":{\"message\":\"Unconfigured Stripe test request\"}}", false));
+                    new StubResponse(501, "{\"error\":{\"message\":\"Unconfigured Stripe test request\"}}", false, () -> { }));
             var response = queryResponses.getOrDefault(
                     new QueryRoute(method, path, decodeForm(exchange.getRequestURI().getRawQuery())), defaultResponse);
             if (response.disconnect()) {
                 return;
             }
+            response.beforeResponse().run();
             byte[] responseBytes = response.jsonBody().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(response.status(), responseBytes.length);
@@ -127,6 +133,6 @@ public final class StripeHttpStub implements AutoCloseable {
     private record Route(String method, String path) {
     }
 
-    private record StubResponse(int status, String jsonBody, boolean disconnect) {
+    private record StubResponse(int status, String jsonBody, boolean disconnect, Runnable beforeResponse) {
     }
 }

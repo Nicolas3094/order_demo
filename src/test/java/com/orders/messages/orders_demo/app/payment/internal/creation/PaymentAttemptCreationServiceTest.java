@@ -159,7 +159,8 @@ class PaymentAttemptCreationServiceTest {
         InvalidPaymentStateException result = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest));
 
-        assertEquals("Requested order ID is not equal to payment's order.", result.getMessage());
+        assertEquals("Requested order ID " + orderId + " is not equal to payment's order " + otherOrderId + ".",
+                result.getMessage());
         assertEquals(otherOrderId, existingPayment.getOrderId());
         assertEquals(PaymentStatus.CREATED, existingPayment.getStatus());
         verify(paymentAttemptRepository, never()).save(any(PaymentAttemptEntity.class));
@@ -325,7 +326,8 @@ class PaymentAttemptCreationServiceTest {
         var invalidPaymentStateException = assertThrows(InvalidPaymentStateException.class,
                 () -> paymentAttemptCreationService.createPaymentAttempt(orderId, createPaymentRequest));
 
-        assertEquals("Requested order ID is not equal to payment's order.", invalidPaymentStateException.getMessage());
+        assertEquals("Requested order ID " + orderId + " is not equal to payment's order " + otherOrderPayment.getOrderId() + ".",
+                invalidPaymentStateException.getMessage());
         verify(transactionTemplate, times(2)).execute(any());
         verify(paymentAttemptRepository).findByIdempotencyKey(DEFAULT_IDEMPOTENCY_KEY);
         verifyNoMoreInteractions(paymentAttemptRepository);

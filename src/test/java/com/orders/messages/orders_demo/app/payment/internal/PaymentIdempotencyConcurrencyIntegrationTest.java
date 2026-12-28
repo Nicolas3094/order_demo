@@ -132,9 +132,13 @@ class PaymentIdempotencyConcurrencyIntegrationTest extends PostgresContainer {
                 () -> paymentAttemptCreationService.createPaymentAttempt(secondOrderId, createPaymentRequest));
 
         var createdPaymentResponse = requireSingleSuccessfulResponse(creationResults);
+        UUID rejectedOrderId = List.of(firstOrderId, secondOrderId).stream()
+                .filter(candidateOrderId -> !candidateOrderId.equals(createdPaymentResponse.orderId()))
+                .findFirst().orElseThrow();
         assertThat(requireSingleFailure(creationResults))
                 .isInstanceOf(InvalidPaymentStateException.class)
-                .hasMessage("Requested order ID is not equal to payment's order.");
+                .hasMessage("Requested order ID " + rejectedOrderId + " is not equal to payment's order "
+                        + createdPaymentResponse.orderId() + ".");
         var persistedPayments = new ArrayList<>(paymentRepository.findByOrderId(firstOrderId));
         persistedPayments.addAll(paymentRepository.findByOrderId(secondOrderId));
         assertThat(persistedPayments).hasSize(1);

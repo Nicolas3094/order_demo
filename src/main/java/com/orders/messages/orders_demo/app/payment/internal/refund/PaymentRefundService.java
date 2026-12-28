@@ -23,6 +23,8 @@ import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProvi
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderGatewayResolver;
 import com.orders.messages.orders_demo.app.payment.internal.provider.RefundProviderRequest;
 
+import jakarta.persistence.EntityManager;
+
 /**
  * Coordinates full refunds using short database transactions.
  * Prepares the local refund before calling the selected provider outside a database
@@ -37,6 +39,7 @@ public class PaymentRefundService {
     private final PaymentAttemptRepository paymentAttemptRepository;
     private final PaymentRefundRepository paymentRefundRepository;
     private final TransactionTemplate transactionTemplate;
+    private final EntityManager entityManager;
     private final RefundProviderGatewayResolver refundProviderGatewayResolver;
     private final PaymentRefundTransitionService paymentRefundTransitionService;
 
@@ -45,11 +48,13 @@ public class PaymentRefundService {
             PaymentAttemptRepository paymentAttemptRepository,
             PaymentRefundRepository paymentRefundRepository,
             TransactionTemplate transactionTemplate,
+            EntityManager entityManager,
             RefundProviderGatewayResolver refundProviderGatewayResolver,
             PaymentRefundTransitionService paymentRefundTransitionService) {
         this.paymentAttemptRepository = paymentAttemptRepository;
         this.paymentRefundRepository = paymentRefundRepository;
         this.transactionTemplate = transactionTemplate;
+        this.entityManager = entityManager;
         this.refundProviderGatewayResolver = refundProviderGatewayResolver;
         this.paymentRefundTransitionService = paymentRefundTransitionService;
     }
@@ -58,6 +63,7 @@ public class PaymentRefundService {
      * Creates or reuses a refund for a succeeded payment.
      * Only refunds in {@code CREATED} need a provider gateway. Other states return
      * their stored details without resolving or calling a gateway.
+     * The prepared refund is detached so a later transaction reads any webhook updates.
      * Provider calls run after local preparation commits. The transition service
      * saves the result, or returns the current success when the result is delayed.
      *
@@ -78,6 +84,7 @@ public class PaymentRefundService {
 
         LOGGER.info("Initializing refund for order {} and payment {}.", orderId, paymentId);
         var persistedPaymentRefund = recoverOrCreateRefundPayment(orderId, paymentId);
+        entityManager.detach(persistedPaymentRefund);
         LOGGER.debug("Local refund {} is available for payment {}; provider={}, status={}.",
                 persistedPaymentRefund.getId(), paymentId,
                 persistedPaymentRefund.getProvider(), persistedPaymentRefund.getStatus());

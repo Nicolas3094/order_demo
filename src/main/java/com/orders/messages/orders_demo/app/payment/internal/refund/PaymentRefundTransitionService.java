@@ -95,7 +95,7 @@ public class PaymentRefundTransitionService {
             default -> throw new IllegalStateException("Unknown refund status.");
         }
 
-        return PaymentRefundMapper.toResponse(paymentRefundRepository.save(persistedRefund));
+        return PaymentRefundMapper.toResponse(paymentRefundRepository.saveAndFlush(persistedRefund));
     }
 
     /**

@@ -787,6 +787,45 @@ class StripeWebhookServiceTest {
         verifyNoInteractions(paymentAttemptRepository, paymentAttemptTransitionService);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = { "refund.created", "refund.updated", "refund.failed" })
+    void handleWebhookEvent_WhenRefundAmountIsMissing_ShouldRejectBeforeConvertingOrChangingState(String eventType)
+            throws Exception {
+        var webhookEvent = refundEvent(UUID.randomUUID(), eventType);
+        ((ObjectNode) webhookEvent.at("/data/object")).remove("amount");
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Refund amount is required.");
+        verifyNoInteractions(paymentRefundTransitionService, paymentAttemptRepository,
+                paymentAttemptTransitionService, stripeAmountConverter);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = { " ", "\t" })
+    void handleWebhookEvent_WhenRefundCurrencyIsMissingOrBlank_ShouldRejectBeforeConvertingOrChangingState(
+            String currency) throws Exception {
+        var webhookEvent = refundEvent(UUID.randomUUID(), "refund.updated");
+        ((ObjectNode) webhookEvent.at("/data/object")).put("currency", currency);
+        String payload = webhookEvent.toString();
+        String signatureHeader = signPayload(payload, WEBHOOK_SECRET);
+        when(stripeProperties.webhookSecret()).thenReturn(WEBHOOK_SECRET);
+
+        Throwable webhookFailure = catchThrowable(
+                () -> stripeWebhookService.handleWebhookEvent(payload, signatureHeader));
+
+        assertThat(webhookFailure).isInstanceOf(InvalidWebhookPayloadException.class)
+                .hasMessage("Refund currency is required.");
+        verifyNoInteractions(paymentRefundTransitionService, paymentAttemptRepository,
+                paymentAttemptTransitionService, stripeAmountConverter);
+    }
+
     private PaymentAttemptEntity createPaymentAttempt(UUID paymentId, UUID orderId, PaymentProvider provider) {
         return PaymentAttemptEntity.builder()
                 .id(paymentId)

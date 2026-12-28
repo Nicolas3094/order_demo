@@ -77,7 +77,7 @@ class PaymentRefundTransitionServiceTest {
                 .hasMessage("Refund provider reference is required.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @ParameterizedTest
@@ -97,7 +97,7 @@ class PaymentRefundTransitionServiceTest {
                 .hasMessage("Refund payment reference is required.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -113,7 +113,7 @@ class PaymentRefundTransitionServiceTest {
                 .hasMessage("Refund amount is required.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -129,7 +129,7 @@ class PaymentRefundTransitionServiceTest {
                 .hasMessage("Refund currency is required.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -145,7 +145,7 @@ class PaymentRefundTransitionServiceTest {
                 .hasMessage("Refund status is required.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
         assertThat(paymentRefund.getProviderRefundId()).isNull();
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @ParameterizedTest
@@ -154,7 +154,7 @@ class PaymentRefundTransitionServiceTest {
         var refundResult = new RefundProviderResult(receivedStatus, REFUND_REFERENCE, PAYMENT_REFERENCE,
                 new BigDecimal("246.0000"), Currency.MXN, "declined");
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
-        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
+        when(paymentRefundRepository.saveAndFlush(paymentRefund)).thenReturn(paymentRefund);
 
         var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
@@ -162,7 +162,7 @@ class PaymentRefundTransitionServiceTest {
         assertThat(paymentRefundResponse.id()).isEqualTo(paymentRefund.getId());
         assertThat(paymentRefund.getStatus()).isEqualTo(receivedStatus);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(REFUND_REFERENCE);
-        verify(paymentRefundRepository).save(paymentRefund);
+        verify(paymentRefundRepository).saveAndFlush(paymentRefund);
     }
 
     @ParameterizedTest
@@ -171,7 +171,7 @@ class PaymentRefundTransitionServiceTest {
         paymentRefund = createRefundEntity(provider);
         var refundResult = createRefundResult(RefundStatus.SUCCEEDED);
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
-        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
+        when(paymentRefundRepository.saveAndFlush(paymentRefund)).thenReturn(paymentRefund);
 
         var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
@@ -180,14 +180,14 @@ class PaymentRefundTransitionServiceTest {
         assertThat(paymentRefund.getProvider()).isEqualTo(provider);
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(REFUND_REFERENCE);
-        verify(paymentRefundRepository).save(paymentRefund);
+        verify(paymentRefundRepository).saveAndFlush(paymentRefund);
     }
 
     @Test
     void transitionRefundState_WhenFailureIsConfirmed_ShouldRecordReason() {
         var refundResult = createRefundResult(RefundStatus.FAILED);
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
-        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
+        when(paymentRefundRepository.saveAndFlush(paymentRefund)).thenReturn(paymentRefund);
 
         var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
@@ -209,7 +209,7 @@ class PaymentRefundTransitionServiceTest {
         assertThat(transitionFailure).isInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Refund payment reference does not match.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @ParameterizedTest
@@ -225,7 +225,7 @@ class PaymentRefundTransitionServiceTest {
         assertThat(transitionFailure).isInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Refund amount or currency does not match the registered refund.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @ParameterizedTest
@@ -240,7 +240,7 @@ class PaymentRefundTransitionServiceTest {
 
         assertThat(transitionFailure).isInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Refund amount or currency does not match the registered refund.");
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -256,7 +256,7 @@ class PaymentRefundTransitionServiceTest {
                 .hasMessage("Refund reference does not match the registered reference.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.PENDING);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo("another-refund");
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -268,7 +268,7 @@ class PaymentRefundTransitionServiceTest {
                 () -> paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId));
 
         assertThat(transitionFailure).isInstanceOf(PaymentRefundNotFoundException.class);
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @ParameterizedTest
@@ -282,7 +282,7 @@ class PaymentRefundTransitionServiceTest {
 
         assertThat(transitionFailure).isInstanceOf(IllegalStateException.class).hasMessage("Unknown refund status.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.CREATED);
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @ParameterizedTest
@@ -301,7 +301,7 @@ class PaymentRefundTransitionServiceTest {
         assertThat(paymentRefundResponse.currency()).isEqualTo(paymentRefund.getCurrency());
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
         assertThat(paymentRefund.getProviderRefundId()).isEqualTo(REFUND_REFERENCE);
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -309,7 +309,7 @@ class PaymentRefundTransitionServiceTest {
         var refundResult = createRefundResult(RefundStatus.SUCCEEDED);
         UUID orderId = paymentRefund.getPaymentAttempt().getOrderId();
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
-        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
+        when(paymentRefundRepository.saveAndFlush(paymentRefund)).thenReturn(paymentRefund);
 
         var firstRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
         var repeatedRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
@@ -331,7 +331,7 @@ class PaymentRefundTransitionServiceTest {
                 () -> paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId));
 
         assertThat(transitionFailure).isSameAs(orderFailure);
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -339,7 +339,7 @@ class PaymentRefundTransitionServiceTest {
         paymentRefund.markAsSucceeded(REFUND_REFERENCE);
         var refundResult = createRefundResult(RefundStatus.FAILED);
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
-        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
+        when(paymentRefundRepository.saveAndFlush(paymentRefund)).thenReturn(paymentRefund);
 
         var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
@@ -347,7 +347,7 @@ class PaymentRefundTransitionServiceTest {
         assertThat(paymentRefundResponse.id()).isEqualTo(paymentRefund.getId());
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.FAILED);
         assertThat(paymentRefund.getFailureReason()).isEqualTo("declined");
-        verify(paymentRefundRepository).save(paymentRefund);
+        verify(paymentRefundRepository).saveAndFlush(paymentRefund);
     }
 
     @ParameterizedTest
@@ -365,7 +365,7 @@ class PaymentRefundTransitionServiceTest {
         assertThat(transitionFailure).isInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Refund reference does not match the registered reference.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @ParameterizedTest
@@ -382,7 +382,7 @@ class PaymentRefundTransitionServiceTest {
         assertThat(transitionFailure).isInstanceOf(InvalidPaymentStateException.class)
                 .hasMessage("Refund amount or currency does not match the registered refund.");
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -401,7 +401,7 @@ class PaymentRefundTransitionServiceTest {
         ReflectionTestUtils.setField(paymentRefund, "status", previousStatus);
         var refundResult = createRefundResult(RefundStatus.FAILED);
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
-        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
+        when(paymentRefundRepository.saveAndFlush(paymentRefund)).thenReturn(paymentRefund);
 
         var paymentRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
 
@@ -416,7 +416,7 @@ class PaymentRefundTransitionServiceTest {
         UUID orderId = paymentRefund.getPaymentAttempt().getOrderId();
         var refundResult = createRefundResult(RefundStatus.FAILED);
         when(paymentRefundRepository.findByIdForUpdate(paymentRefundId)).thenReturn(Optional.of(paymentRefund));
-        when(paymentRefundRepository.save(paymentRefund)).thenReturn(paymentRefund);
+        when(paymentRefundRepository.saveAndFlush(paymentRefund)).thenReturn(paymentRefund);
 
         var firstRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
         var repeatedRefundResponse = paymentRefundTransitionService.transitionRefundState(refundResult, paymentRefundId);
@@ -441,7 +441,7 @@ class PaymentRefundTransitionServiceTest {
 
         assertThat(transitionFailure).isSameAs(orderFailure);
         assertThat(paymentRefund.getStatus()).isEqualTo(RefundStatus.SUCCEEDED);
-        verify(paymentRefundRepository, never()).save(any());
+        verify(paymentRefundRepository, never()).saveAndFlush(any());
     }
 
     private PaymentRefundEntity createRefundEntity(PaymentProvider provider) {

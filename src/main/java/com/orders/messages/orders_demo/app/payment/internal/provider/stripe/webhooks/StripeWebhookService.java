@@ -110,6 +110,12 @@ public class StripeWebhookService {
         } catch (IllegalArgumentException e) {
             throw new InvalidWebhookPayloadException("Webhook 'paymentRefundId' must be a valid UUID.", e);
         }
+        if (refund.getAmount() == null) {
+            throw new InvalidWebhookPayloadException("Refund amount is required.");
+        }
+        if (!StringUtils.hasText(refund.getCurrency())) {
+            throw new InvalidWebhookPayloadException("Refund currency is required.");
+        }
         BigDecimal convertedAmount = stripeAmountConverter.toMajorUnits(refund.getAmount(), refund.getCurrency());
 
         paymentRefundTransitionService.transitionRefundState(
