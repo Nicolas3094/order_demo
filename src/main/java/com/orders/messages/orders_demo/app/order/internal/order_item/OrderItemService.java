@@ -98,8 +98,15 @@ public class OrderItemService {
             existingQuantity += orderItemWithSku.get().getQuantity();
         }
 
+        long totalQuantity;
+        try {
+            totalQuantity = Math.addExact(existingQuantity, request.quantity());
+        } catch (ArithmeticException quantityOverflow) {
+            throw new InvalidOrderItemStateException("Order item quantity exceeds the supported limit.");
+        }
+
         productInternalApi.validateIsActiveProduct(productResponse);
-        productInternalApi.validateHasEnoughStock(productResponse, request.quantity() + existingQuantity);
+        productInternalApi.validateHasEnoughStock(productResponse, totalQuantity);
 
         order.addItem(OrderItemMapper.toEntity(request.quantity(), productResponse));
 

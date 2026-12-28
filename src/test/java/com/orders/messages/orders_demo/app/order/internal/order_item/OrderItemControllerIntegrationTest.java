@@ -33,11 +33,15 @@ import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
 import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.orders.messages.orders_demo.app.security.AdminHttpTestConfiguration;
 
+import jakarta.persistence.EntityManager;
+
 @AutoConfigureMockMvc
 @Import(AdminHttpTestConfiguration.class)
 @SpringBootTest
 class OrderItemControllerIntegrationTest extends PostgresContainer {
 
+    @Autowired
+    private EntityManager entityManager;
     @Autowired
     private TransactionTemplate transactionTemplate;
     @Autowired
@@ -318,6 +322,38 @@ class OrderItemControllerIntegrationTest extends PostgresContainer {
                 .andExpect(jsonPath("$.error").value("Conflict"))
                 .andExpect(jsonPath("$.message").isNotEmpty())
                 .andExpect(jsonPath("$.path").value("/api/v1/orders/" + orderId + "/items"));
+    }
+
+    @Test
+    void shouldRejectRepeatedSkuQuantityOverflowThroughHttpWith409WithoutChangingItemOrderOrStock() throws Exception {
+        long existingQuantity = 1L;
+        UUID orderId = persistOrderWithOneItem(existingQuantity);
+        UUID existingItemId = getFirstOrderItem(orderId);
+        var createOrderItemRequest = new CreateOrderItemRequest(PRODUCT_SKU, Long.MAX_VALUE);
+        var orderBeforeRequest = transactionTemplate.execute(transactionStatus ->
+                orderRepository.findById(orderId).orElseThrow());
+
+        var overflowHttpResult = mockMvc.perform(post("/api/v1/orders/{orderId}/items", orderId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(createOrderItemRequest)));
+
+        overflowHttpResult.andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(409));
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            entityManager.clear();
+            var persistedOrder = orderRepository.findById(orderId).orElseThrow();
+            assertThat(persistedOrder.getItems()).hasSize(1);
+            var persistedOrderItem = persistedOrder.getItems().getFirst();
+            assertThat(persistedOrderItem.getId()).isEqualTo(existingItemId);
+            assertThat(persistedOrderItem.getQuantity()).isEqualTo(existingQuantity);
+            assertThat(persistedOrderItem.getLineTotal()).isEqualByComparingTo(DEFAULT_UNIT_PRICE);
+            assertThat(persistedOrder.getAmountTotal()).isEqualByComparingTo(orderBeforeRequest.getAmountTotal());
+            assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(persistedOrder.getVersion()).isEqualTo(orderBeforeRequest.getVersion());
+            assertThat(persistedOrder.getUpdatedAt()).isEqualTo(orderBeforeRequest.getUpdatedAt());
+            assertThat(productRepository.findBySku(PRODUCT_SKU).orElseThrow().getQuantity()).isEqualTo(INITIAL_STOCK);
+        });
     }
 
     private static CreateOrderItemRequest createOrderItemRequest(Long quantity) {

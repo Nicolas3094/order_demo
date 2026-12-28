@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import org.junit.jupiter.api.BeforeEach;
@@ -11,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.EnumSource.Mode;
 import org.mockito.InjectMocks;
@@ -28,6 +31,7 @@ import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
+import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderItemStateException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderItemNotFoundException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
 import com.orders.messages.orders_demo.app.product.api.ProductInternalApi;
@@ -150,6 +154,72 @@ public class OrderItemServiceTest {
         assertEquals(13L, result.quantity());
         assertEquals(new BigDecimal("156.00"), result.lineTotal());
         assertEquals(new BigDecimal("156.00"), order.getAmountTotal());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = { 1L, 10L })
+    void createOrderItem_WhenRepeatedSkuQuantityOverflows_ShouldRejectBeforeSavingOrValidatingNegativeStock(
+            long existingQuantity) {
+        var createOrderItemRequest = createOrderItemRequestWithQuantity(Long.MAX_VALUE);
+        var order = createOrder(orderId, OrderStatus.PENDING_PAYMENT);
+        var existingOrderItem = OrderItemEntity.builder()
+                .id(orderItemId)
+                .sku(DEFAULT_SKU)
+                .description(DEFAULT_DESCRIPTION)
+                .unitPrice(DEFAULT_UNIT_PRICE)
+                .quantity(existingQuantity)
+                .build();
+        order.addItem(existingOrderItem);
+        var productResponse = createProduct(true, 20L);
+        BigDecimal originalOrderTotal = order.getAmountTotal();
+        BigDecimal originalLineTotal = existingOrderItem.getLineTotal();
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+        when(productInternalApi.getProductBySku(DEFAULT_SKU)).thenReturn(productResponse);
+
+        Throwable overflowFailure = catchThrowable(
+                () -> orderItemService.createOrderItem(orderId, createOrderItemRequest));
+
+        assertThat(overflowFailure).isInstanceOf(InvalidOrderItemStateException.class);
+        verify(orderRepository, never()).save(any(OrderEntity.class));
+        verify(productInternalApi, never()).validateHasEnoughStock(any(),
+                argThat(quantity -> quantity != null && quantity < 0));
+        verify(productInternalApi, never()).decreaseProductStock(anyString(), anyLong());
+        verify(productInternalApi, never()).increaseProductStock(anyString(), anyLong());
+        assertThat(order.getItems()).containsExactly(existingOrderItem);
+        assertThat(existingOrderItem.getQuantity()).isEqualTo(existingQuantity);
+        assertThat(existingOrderItem.getLineTotal()).isEqualByComparingTo(originalLineTotal);
+        assertThat(order.getAmountTotal()).isEqualByComparingTo(originalOrderTotal);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+    }
+
+    @Test
+    void createOrderItem_WhenRepeatedSkuQuantityReachesLongMaximum_ShouldValidateExactStockAndSave() {
+        var createOrderItemRequest = createOrderItemRequestWithQuantity(Long.MAX_VALUE - 1);
+        var order = createOrder(orderId, OrderStatus.PENDING_PAYMENT);
+        var existingOrderItem = OrderItemEntity.builder()
+                .id(orderItemId)
+                .sku(DEFAULT_SKU)
+                .description(DEFAULT_DESCRIPTION)
+                .unitPrice(DEFAULT_UNIT_PRICE)
+                .quantity(1L)
+                .build();
+        order.addItem(existingOrderItem);
+        var productResponse = createProduct(true, Long.MAX_VALUE);
+        BigDecimal expectedTotal = DEFAULT_UNIT_PRICE.multiply(BigDecimal.valueOf(Long.MAX_VALUE));
+        when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
+        when(productInternalApi.getProductBySku(DEFAULT_SKU)).thenReturn(productResponse);
+
+        var orderItemResponse = orderItemService.createOrderItem(orderId, createOrderItemRequest);
+
+        verify(productInternalApi).validateHasEnoughStock(productResponse, Long.MAX_VALUE);
+        verify(orderRepository).save(order);
+        verify(productInternalApi, never()).decreaseProductStock(anyString(), anyLong());
+        verify(productInternalApi, never()).increaseProductStock(anyString(), anyLong());
+        assertThat(order.getItems()).containsExactly(existingOrderItem);
+        assertThat(orderItemResponse.id()).isEqualTo(orderItemId);
+        assertThat(orderItemResponse.quantity()).isEqualTo(Long.MAX_VALUE);
+        assertThat(orderItemResponse.lineTotal()).isEqualByComparingTo(expectedTotal);
+        assertThat(order.getAmountTotal()).isEqualByComparingTo(expectedTotal);
     }
 
     @Test

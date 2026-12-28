@@ -11,6 +11,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -24,6 +25,7 @@ import com.orders.messages.orders_demo.app.order.internal.OrderEntity;
 import com.orders.messages.orders_demo.app.order.internal.OrderRepository;
 import com.orders.messages.orders_demo.app.order.internal.OrderStatus;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
+import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderItemStateException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderItemNotFoundException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderNotFoundException;
 import com.orders.messages.orders_demo.app.product.internal.ProductEntity;
@@ -31,9 +33,13 @@ import com.orders.messages.orders_demo.app.product.internal.ProductRepository;
 import com.orders.messages.orders_demo.app.product.internal.exceptions.InvalidProductException;
 import com.orders.messages.orders_demo.app.product.internal.exceptions.ProductNotFoundException;
 
+import jakarta.persistence.EntityManager;
+
 @SpringBootTest
 public class OrderItemServiceIntegrationTest extends PostgresContainer {
 
+    @Autowired
+    private EntityManager entityManager;
     @Autowired
     private TransactionTemplate transactionTemplate;
     @Autowired
@@ -447,6 +453,64 @@ public class OrderItemServiceIntegrationTest extends PostgresContainer {
             assertThat(order.getItems().get(0).getQuantity()).isEqualTo(4L);
             assertThat(order.getAmountTotal()).isEqualByComparingTo("494.00");
             assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(5L);
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = { 1L, 10L })
+    void shouldRejectRepeatedSkuQuantityOverflowWithoutChangingPersistedItemOrderOrStock(long existingQuantity) {
+        UUID orderId = persistOrder(existingQuantity);
+        UUID productId = persistProduct(INITIAL_PRODUCT_STOCK);
+        UUID existingItemId = getFirstOrderItem(orderId);
+        var createOrderItemRequest = new CreateOrderItemRequest(PRODUCT_SKU, Long.MAX_VALUE);
+        var orderBeforeRequest = transactionTemplate.execute(transactionStatus ->
+                orderRepository.findById(orderId).orElseThrow());
+        BigDecimal originalLineTotal = new BigDecimal("123.50").multiply(BigDecimal.valueOf(existingQuantity));
+
+        Throwable overflowFailure = catchThrowable(
+                () -> orderItemService.createOrderItem(orderId, createOrderItemRequest));
+
+        assertThat(overflowFailure).isInstanceOf(InvalidOrderItemStateException.class);
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            entityManager.clear();
+            var persistedOrder = orderRepository.findById(orderId).orElseThrow();
+            assertThat(persistedOrder.getItems()).hasSize(1);
+            var persistedOrderItem = persistedOrder.getItems().getFirst();
+            assertThat(persistedOrderItem.getId()).isEqualTo(existingItemId);
+            assertThat(persistedOrderItem.getQuantity()).isEqualTo(existingQuantity);
+            assertThat(persistedOrderItem.getLineTotal()).isEqualByComparingTo(originalLineTotal);
+            assertThat(persistedOrder.getAmountTotal()).isEqualByComparingTo(orderBeforeRequest.getAmountTotal());
+            assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(persistedOrder.getVersion()).isEqualTo(orderBeforeRequest.getVersion());
+            assertThat(persistedOrder.getUpdatedAt()).isEqualTo(orderBeforeRequest.getUpdatedAt());
+            assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(INITIAL_PRODUCT_STOCK);
+        });
+    }
+
+    @Test
+    void shouldPersistRepeatedSkuQuantityAtLongMaximumWithoutChangingStock() {
+        UUID orderId = persistOrder(1L);
+        UUID productId = persistProduct(Long.MAX_VALUE);
+        UUID existingItemId = getFirstOrderItem(orderId);
+        var createOrderItemRequest = new CreateOrderItemRequest(PRODUCT_SKU, Long.MAX_VALUE - 1);
+        BigDecimal expectedTotal = new BigDecimal("123.50").multiply(BigDecimal.valueOf(Long.MAX_VALUE));
+
+        var orderItemResponse = orderItemService.createOrderItem(orderId, createOrderItemRequest);
+
+        assertThat(orderItemResponse.id()).isEqualTo(existingItemId);
+        assertThat(orderItemResponse.quantity()).isEqualTo(Long.MAX_VALUE);
+        assertThat(orderItemResponse.lineTotal()).isEqualByComparingTo(expectedTotal);
+        transactionTemplate.executeWithoutResult(transactionStatus -> {
+            entityManager.clear();
+            var persistedOrder = orderRepository.findById(orderId).orElseThrow();
+            assertThat(persistedOrder.getItems()).hasSize(1);
+            var persistedOrderItem = persistedOrder.getItems().getFirst();
+            assertThat(persistedOrderItem.getId()).isEqualTo(existingItemId);
+            assertThat(persistedOrderItem.getQuantity()).isEqualTo(Long.MAX_VALUE);
+            assertThat(persistedOrderItem.getLineTotal()).isEqualByComparingTo(expectedTotal);
+            assertThat(persistedOrder.getAmountTotal()).isEqualByComparingTo(expectedTotal);
+            assertThat(persistedOrder.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+            assertThat(productRepository.findById(productId).orElseThrow().getQuantity()).isEqualTo(Long.MAX_VALUE);
         });
     }
 

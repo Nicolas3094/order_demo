@@ -7,6 +7,8 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -18,10 +20,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.orders.messages.orders_demo.app.common.enums.Currency;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
+import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderItemStateException;
 import com.orders.messages.orders_demo.app.order.internal.order_item.OrderItemEntity;
 
 @ExtendWith(MockitoExtension.class)
@@ -160,6 +164,61 @@ public class OrderEntityTest {
         assertEquals(1, fakeOrder.getItems().size());
         assertEquals(fakeOrder, item.getOrder());
         assertEquals(new BigDecimal("200.00"), fakeOrder.getAmountTotal());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = { 1L, 10L })
+    void addItem_WhenRepeatedSkuQuantityOverflows_ShouldRejectWithoutChangingItemsOrTotal(long existingQuantity) {
+        var existingOrderItem = OrderItemEntity.builder()
+                .sku("OVERFLOW-SKU")
+                .description("Existing item")
+                .unitPrice(new BigDecimal("100.00"))
+                .quantity(existingQuantity)
+                .build();
+        fakeOrder.addItem(existingOrderItem);
+        var additionalOrderItem = OrderItemEntity.builder()
+                .sku("OVERFLOW-SKU")
+                .description("Additional item")
+                .unitPrice(new BigDecimal("100.00"))
+                .quantity(Long.MAX_VALUE)
+                .build();
+        BigDecimal originalLineTotal = existingOrderItem.getLineTotal();
+        BigDecimal originalOrderTotal = fakeOrder.getAmountTotal();
+
+        Throwable overflowFailure = catchThrowable(() -> fakeOrder.addItem(additionalOrderItem));
+
+        assertThat(overflowFailure).isInstanceOf(InvalidOrderItemStateException.class);
+        assertThat(fakeOrder.getItems()).containsExactly(existingOrderItem);
+        assertThat(existingOrderItem.getQuantity()).isEqualTo(existingQuantity);
+        assertThat(existingOrderItem.getLineTotal()).isEqualByComparingTo(originalLineTotal);
+        assertThat(existingOrderItem.getOrder()).isSameAs(fakeOrder);
+        assertThat(fakeOrder.getAmountTotal()).isEqualByComparingTo(originalOrderTotal);
+        assertThat(fakeOrder.getStatus()).isEqualTo(OrderStatus.PENDING_PAYMENT);
+        assertThat(additionalOrderItem.getQuantity()).isEqualTo(Long.MAX_VALUE);
+        assertThat(additionalOrderItem.getOrder()).isNull();
+    }
+
+    @Test
+    void addItem_WhenRepeatedSkuQuantityReachesLongMaximum_ShouldKeepExactQuantityAndTotal() {
+        var existingOrderItem = OrderItemEntity.builder()
+                .sku("LIMIT-SKU")
+                .unitPrice(new BigDecimal("100.00"))
+                .quantity(1L)
+                .build();
+        fakeOrder.addItem(existingOrderItem);
+        var additionalOrderItem = OrderItemEntity.builder()
+                .sku("LIMIT-SKU")
+                .unitPrice(new BigDecimal("100.00"))
+                .quantity(Long.MAX_VALUE - 1)
+                .build();
+        BigDecimal expectedTotal = new BigDecimal("100.00").multiply(BigDecimal.valueOf(Long.MAX_VALUE));
+
+        fakeOrder.addItem(additionalOrderItem);
+
+        assertThat(fakeOrder.getItems()).containsExactly(existingOrderItem);
+        assertThat(existingOrderItem.getQuantity()).isEqualTo(Long.MAX_VALUE);
+        assertThat(existingOrderItem.getLineTotal()).isEqualByComparingTo(expectedTotal);
+        assertThat(fakeOrder.getAmountTotal()).isEqualByComparingTo(expectedTotal);
     }
 
     @Test

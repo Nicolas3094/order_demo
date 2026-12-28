@@ -13,6 +13,7 @@ import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
 import com.orders.messages.orders_demo.app.common.enums.Currency;
+import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderItemStateException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.InvalidOrderStateException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderAlreadyCancelledException;
 import com.orders.messages.orders_demo.app.order.internal.exceptions.OrderAlreadyExpiredException;
@@ -121,14 +122,22 @@ public class OrderEntity {
         return Collections.unmodifiableList(items);
     }
 
-    public void addItem(OrderItemEntity orderItem) {
-        getOrderItem(orderItem.getSku())
+    public void addItem(OrderItemEntity otherItem) {
+        getOrderItem(otherItem.getSku())
                 .ifPresentOrElse(
-                        (orderItemEntity) -> orderItemEntity
-                                .changeQuantity(orderItemEntity.getQuantity() + orderItem.getQuantity()),
+                        (orderItemEntity) -> {
+                            long totalQuantity;
+                            try {
+                                totalQuantity = Math.addExact(orderItemEntity.getQuantity(), otherItem.getQuantity());
+                            } catch (ArithmeticException quantityOverflow) {
+                                throw new InvalidOrderItemStateException("Order item quantity exceeds the supported limit.");
+                            }
+
+                            orderItemEntity.changeQuantity(totalQuantity);
+                        },
                         () -> {
-                            items.add(Objects.requireNonNull(orderItem));
-                            orderItem.attachOrder(this);
+                            items.add(Objects.requireNonNull(otherItem));
+                            otherItem.attachOrder(this);
                         });
         recalculateAmountTotal();
     }
